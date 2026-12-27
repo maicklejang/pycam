@@ -24,7 +24,7 @@ manager to fetch the STL file.
 Every build of the workflow "Build the Android app" attaches the APK to a release, so it can
 be downloaded and installed without a GitHub account:
 
-<https://github.com/maicklejang/pycam/releases/download/android-latest/pycam-3d-scanner.apk>
+<https://github.com/maicklejang/pycam/releases/download/android-scanner/pycam-3d-scanner.apk>
 
 The builds are signed with the same debug key, so a new version installs over the previous
 one.  Android asks for the permission to install an application from an unknown source the

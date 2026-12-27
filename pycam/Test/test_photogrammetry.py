@@ -640,6 +640,24 @@ class TestPreview(pycam.Test.PycamTestCase):
         # the object has to be visible in front of the background
         self.assertGreater((image != np.array(preview.BACKGROUND_COLOR)).any(axis=2).mean(), 0.1)
 
+    def test_a_textured_model_is_drawn_with_its_colors(self):
+        # a model whose texture is a single, unmistakable color
+        field, spacing = _sphere_field(samples=24)
+        mesh = extract_surface(field, iso=0.0, origin=(-1.6, -1.6, -1.6), spacing=spacing)
+        mapped = cylindrical_uv(mesh)
+        mapped.texture = np.zeros((32, 32, 3), dtype=np.uint8)
+        mapped.texture[:, :] = (20, 200, 60)
+        image = preview.render_mesh(mapped, size=(80, 60))
+        drawn = (image != np.array(preview.BACKGROUND_COLOR)).any(axis=2)
+        self.assertGreater(drawn.mean(), 0.1)
+        # the drawn pixels are shaded, but they keep the hue of the texture
+        colors = image[drawn].astype(float)
+        self.assertGreater(colors[:, 1].mean(), colors[:, 0].mean() * 2)
+        self.assertGreater(colors[:, 1].mean(), colors[:, 2].mean() * 2)
+        # without the texture the model is drawn in the default color
+        plain = preview.render_mesh(mapped, textured=False, size=(80, 60))
+        self.assertFalse(np.array_equal(plain, image))
+
     def test_rendering_an_empty_model(self):
         image = preview.render_points(np.zeros((0, 3)), size=(20, 20))
         self.assertEqual(image.shape, (20, 20, 3))

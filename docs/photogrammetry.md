@@ -188,7 +188,7 @@ as `model.obj`, `model.mtl` and `model.png`.
 The finished APK of the last build can be installed directly, without a GitHub account:
 
 ```
-https://github.com/maicklejang/pycam/releases/download/android-latest/pycam-3d-scanner.apk
+https://github.com/maicklejang/pycam/releases/download/android-scanner/pycam-3d-scanner.apk
 ```  See [android/README.md](../android/README.md)
 for the build instructions - the APK is built by the workflow "Build the Android app".
 

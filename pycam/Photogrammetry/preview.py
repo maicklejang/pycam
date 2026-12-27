@@ -55,6 +55,7 @@ def render_points(points, normals=None, azimuth=35.0, elevation=25.0, size=(420,
     @param points: the coordinates to be drawn (shape: N x 3)
     @param normals: optional surface normals used for shading (shape: N x 3)
     @param point_size: the size of a single sample in pixels (default: automatic)
+    @param color: one color for the whole model, or one per point (shape: N x 3)
     @returns: an RGB array of bytes
     """
     width, height = int(size[0]), int(size[1])
@@ -65,6 +66,11 @@ def render_points(points, normals=None, azimuth=35.0, elevation=25.0, size=(420,
         return image
     rotation = _view_matrix(azimuth, elevation)
     local = (points - points.mean(axis=0)) @ rotation.T
+    color = np.asarray(color, dtype=float)
+    per_point = (color.ndim == 2)
+    if per_point and (len(color) != len(points)):
+        raise ValueError("one color per point is required ({} points, {} colors)"
+                         .format(len(points), len(color)))
     if normals is not None:
         normals = np.asarray(normals, dtype=float).reshape(-1, 3) @ rotation.T
         # drop the samples on the back of the model - otherwise they shine through the gaps
@@ -72,6 +78,8 @@ def render_points(points, normals=None, azimuth=35.0, elevation=25.0, size=(420,
         if front.any():
             local = local[front]
             normals = normals[front]
+            if per_point:
+                color = color[front]
     span = float(np.abs(local[:, :2]).max()) * 2.0
     if span < 1e-9:
         return image
@@ -94,7 +102,8 @@ def render_points(points, normals=None, azimuth=35.0, elevation=25.0, size=(420,
     # painter's algorithm: draw the distant samples first, so that near ones cover them
     flat = rows * width + columns
     order = np.argsort(-depth)
-    colors = np.asarray(color, dtype=float)[None, :] * brightness[order][:, None]
+    shades = color[order] if per_point else color[None, :]
+    colors = shades * brightness[order][:, None]
     target = image.reshape(-1, 3)
     target[flat[order]] = np.clip(colors, 0, 255).astype(np.uint8)
     if point_size > 1:
@@ -102,14 +111,33 @@ def render_points(points, normals=None, azimuth=35.0, elevation=25.0, size=(420,
     return image
 
 
-def render_mesh(mesh, **kwargs):
-    """ draw a mesh by rendering the centers of its triangles """
+def render_mesh(mesh, textured=True, **kwargs):
+    """ draw a mesh by rendering the centers of its triangles
+
+    @param textured: show the colors of the texture, if the mesh carries one
+    """
     if mesh.is_empty:
         return render_points(np.zeros((0, 3)), **kwargs)
     centers = mesh.triangle_corners.mean(axis=1)
     # the averaged vertex normals avoid the speckled look of the raw triangle normals
     normals = mesh.vertex_normals(smoothing=2)[mesh.faces].mean(axis=1)
+    if textured and mesh.has_texture and ("color" not in kwargs):
+        kwargs["color"] = _texture_colors(mesh)
     return render_points(centers, normals=normals, **kwargs)
+
+
+def _texture_colors(mesh):
+    """ look up the color of the texture in the middle of every triangle """
+    texture = np.asarray(mesh.texture)
+    height, width = texture.shape[:2]
+    middle = mesh.uv[mesh.faces].mean(axis=1)
+    columns = np.clip((np.mod(middle[:, 0], 1.0) * (width - 1)).round().astype(int),
+                      0, width - 1)
+    # the texture is stored with its first row at v=0 - it is only flipped while it is
+    # written to a file, where the vertical axis points the other way
+    rows = np.clip((np.clip(middle[:, 1], 0.0, 1.0) * (height - 1)).round().astype(int),
+                   0, height - 1)
+    return texture[rows, columns].astype(float)
 
 
 def render_grid(grid, **kwargs):

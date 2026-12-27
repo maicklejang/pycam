@@ -99,12 +99,14 @@ jobs:
           if-no-files-found: error
 
       # The artifact above can only be downloaded by someone who is logged into GitHub.
+      # This repository builds a second app as well, which uses the release "android-latest",
+      # so the scanner gets a release of its own.
       # The same file is therefore attached to a release under a name that never changes:
-      # https://github.com/OWNER/REPO/releases/download/android-latest/pycam-3d-scanner.apk
+      # https://github.com/OWNER/REPO/releases/download/android-scanner/pycam-3d-scanner.apk
       - name: Publish the APK for direct download
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: android-latest
+          TAG: android-scanner
         run: |
           built=$(ls android/bin/*.apk | head -1)
           cp "$built" pycam-3d-scanner.apk
@@ -118,7 +120,7 @@ jobs:
             "This is a debug build: allow the installation from an unknown source when" \
             "Android asks for it." > notes.md
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "PyCAM 3D scanner (latest build)" \
+            gh release create "$TAG" --title "PyCAM 3D scanner for Android" \
               --notes-file notes.md --prerelease --target "$GITHUB_SHA"
           else
             gh release edit "$TAG" --notes-file notes.md --target "$GITHUB_SHA"
