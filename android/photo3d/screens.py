@@ -38,8 +38,8 @@ from kivy.uix.spinner import Spinner
 from photo3d import storage
 from photo3d.camera_provider import CameraError, array_to_texture
 from photo3d.texts import _, warning as translate_warning
-from photo3d.widgets import (ACCENT, MUTED, WARNING, LabeledInput, action_button, body_label,
-                             show_message, title_label)
+from photo3d.widgets import (ACCENT, MUTED, WARNING, LabeledInput, LivePreview,
+                             action_button, body_label, show_message, title_label)
 
 HELP_TEXT = """How a scan works
 
@@ -194,35 +194,66 @@ class CaptureScreen(Screen):
         row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48),
                         spacing=dp(8))
         row.add_widget(action_button(_("undo"), self._undo, height=dp(48)))
-        self.outline_button = action_button(_("check outline"), self._check_outline, height=dp(48))
+        self.outline_button = action_button(_("check outline"), self._check_outline,
+                                            height=dp(48))
         row.add_widget(self.outline_button)
+        self.rotate_button = action_button(_("turn the image"), self._turn_image,
+                                           height=dp(48))
+        row.add_widget(self.rotate_button)
         self.layout.add_widget(row)
         self.build_button = action_button(_("build 3D model"), self._build)
         self.layout.add_widget(self.build_button)
         self.layout.add_widget(action_button(_("cancel"), self._cancel, height=dp(44)))
         self.add_widget(self.layout)
         self._widget = None
+        self._preview = None
 
     def on_pre_enter(self):
         application = self.manager.app
         self.preview_area.clear_widgets()
+        self._preview = None
         try:
             application.open_camera()
-            self._widget = application.provider.create_widget()
+            provider = application.provider
+            provider.rotation = application.camera_rotation
+            self._widget = provider.create_widget()
+            # the camera keeps its own widget alive, but what is shown is the live preview:
+            # it turns the image upright and marks what the application recognizes
+            self._widget.opacity = 0
+            self._widget.size_hint = (None, None)
+            self._widget.size = (1, 1)
             self.preview_area.add_widget(self._widget)
-            application.provider.start()
+            provider.start()
+            self._preview = LivePreview(provider, reference=application.background_image,
+                                        on_verdict=self._show_verdict)
+            self.preview_area.add_widget(self._preview)
+            self._preview.start()
         except CameraError as exc:
             self._widget = None
             self.preview_area.add_widget(body_label(
-                "The camera cannot be used:\n{}\n\nCheck whether this app is allowed to use "
-                "the camera in the settings of the phone.  'Try it without a camera' on the "
-                "start screen works in any case.".format(exc)))
+                _("The camera cannot be used:\n{}\n\nCheck whether this app is allowed "
+                  "to use the camera in the settings of the phone.  'Try it without a "
+                  "camera' on the start screen works in any case.").format(exc)))
         self._update_state()
 
     def on_leave(self):
         application = self.manager.app
+        if self._preview is not None:
+            self._preview.stop()
         if application.provider is not None:
             application.provider.stop()
+
+    def _turn_image(self):
+        """ turn the live image and the photos by another quarter """
+        application = self.manager.app
+        application.camera_rotation = (application.camera_rotation + 90) % 360
+        if application.provider is not None:
+            application.provider.rotation = application.camera_rotation
+        self._update_state()
+
+    def _show_verdict(self, message, usable):
+        self.verdict.text = message
+        self.verdict.color = MUTED if usable else WARNING
 
     def _update_state(self):
         application = self.manager.app
@@ -250,6 +281,11 @@ class CaptureScreen(Screen):
         self.background_button.disabled = without_camera or (taken > 0)
         self.skip_button.disabled = without_camera or reference or self._skipped_reference
         self.outline_button.disabled = without_camera
+        # all photos of a session have to be turned the same way, so this is settled
+        # before the first one is taken - the live image shows what it looks like
+        self.rotate_button.disabled = without_camera or reference or (taken > 0)
+        self.rotate_button.text = "{} {}°".format(
+            _("turn the image"), application.camera_rotation)
         self.build_button.disabled = taken < 6
         self.build_button.text = (_("build 3D model") if taken >= 6
                                   else _("build 3D model (at least 6 photos)"))
@@ -275,6 +311,8 @@ class CaptureScreen(Screen):
             show_message(_("no image"), str(exc))
             return
         self.manager.app.store_background(image)
+        if self._preview is not None:
+            self._preview.reference = image
         self._update_state()
 
     def _skip_background(self):
@@ -301,16 +339,14 @@ class CaptureScreen(Screen):
         Checking this after every photo is what keeps a whole series from being wasted:
         the outline of the first photo already shows whether the background works.
         """
-        from photo3d.analysis import check_outline, describe_outline
+        from photo3d.analysis import analyze_outline, describe_outline
         try:
-            _, quality = check_outline(image, self.manager.app.background_image)
+            _small, _mask, quality = analyze_outline(image,
+                                                     self.manager.app.background_image)
         except Exception:
             # the feedback is a convenience - it must never stop the capture
-            self.verdict.text = ""
             return
-        message, usable = describe_outline(quality)
-        self.verdict.text = message if not usable else ""
-        self.verdict.color = WARNING
+        self._show_verdict(*describe_outline(quality))
 
     def _undo(self):
         self.manager.app.remove_last_shot()

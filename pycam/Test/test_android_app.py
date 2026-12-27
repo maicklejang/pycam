@@ -162,6 +162,78 @@ class TestAppSupport(pycam.Test.PycamTestCase):
 
 
 @requires_app
+class TestCameraOrientation(pycam.Test.PycamTestCase):
+    """ the sensor of a phone camera is built in sideways """
+
+    def test_turning_an_image_upright(self):
+        from photo3d.camera_provider import turn_upright
+        image = np.zeros((4, 6, 3), dtype=np.uint8)
+        image[0, 0] = (255, 0, 0)
+        self.assertEqual(turn_upright(image, 0).shape, (4, 6, 3))
+        turned = turn_upright(image, 90)
+        self.assertEqual(turned.shape, (6, 4, 3))
+        # the upper left corner moves to the lower left one
+        self.assertTrue((turned[-1, 0] == (255, 0, 0)).all())
+        self.assertTrue((turn_upright(image, 180)[-1, -1] == (255, 0, 0)).all())
+        self.assertTrue((turn_upright(image, 360) == image).all())
+        self.assertIsNone(turn_upright(None, 90))
+
+    def test_the_photos_of_a_provider_are_turned(self):
+        from photo3d.camera_provider import DemoCameraProvider
+        provider = DemoCameraProvider(resolution=(240, 320))
+        upright = provider.capture()
+        provider.rotation = 90
+        turned = provider.capture()
+        self.assertEqual(upright.shape[:2][::-1], turned.shape[:2])
+
+    def test_looking_at_the_image_does_not_use_it_up(self):
+        from photo3d.camera_provider import DemoCameraProvider
+        provider = DemoCameraProvider(resolution=(240, 320))
+        first = provider.latest_frame()
+        second = provider.latest_frame()
+        self.assertTrue((first == second).all(), "the turntable moved without a photo")
+        provider.capture()
+        self.assertFalse((provider.latest_frame() == first).all(),
+                         "the turntable did not move after a photo")
+
+
+@requires_app
+@requires_display
+class TestLivePreview(pycam.Test.PycamTestCase):
+    """ the live image says whether the object is recognized before a photo is taken """
+
+    def test_the_preview_marks_what_is_recognized(self):
+        from kivy.clock import Clock
+        from photo3d.camera_provider import DemoCameraProvider
+        from photo3d.widgets import LivePreview
+        from kivy.app import App
+
+        provider = DemoCameraProvider(resolution=(240, 320))
+        state = {"verdict": None, "usable": None}
+
+        class Probe(App):
+            def build(self):
+                self.preview = LivePreview(
+                    provider, reference=provider.capture_background(),
+                    on_verdict=lambda message, usable: state.update(verdict=message,
+                                                                    usable=usable))
+                return self.preview
+
+            def on_start(self):
+                self.preview.start()
+                Clock.schedule_once(lambda dt: self.stop(), 0.5)
+
+        probe = Probe()
+        probe.run()
+        self.assertIsNotNone(state["verdict"], "the preview said nothing about the image")
+        self.assertIsNotNone(probe.preview.texture, "the preview showed no image")
+        # the demo object is small, so the preview asks for a closer look
+        self.assertIn(state["usable"], (True, False))
+        self.assertIsNotNone(probe.preview._mask)
+        self.assertTrue(probe.preview._mask.any(), "the object was not found")
+
+
+@requires_app
 class TestKoreanTexts(pycam.Test.PycamTestCase):
     """ the interface switches to Korean only when a font can draw it """
 

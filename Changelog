@@ -13,6 +13,8 @@ Version 0.7.0 - 2017-12-??
  * Android application: Korean user interface (when the phone has a font for it), the
    reference photo of the empty background is a required first step, the recognized
    outline is reported after every photo and the model can be saved into a chosen folder
+ * Android application: the live image is turned upright and shows the recognized object
+   while the phone is being aimed, so a photo can be judged before it is taken
  * new Android application ("android/"): the same scanner running on a phone
  * switch to Python3 (removing support for Python2)
  * switch to GTK3 (from GTK2)

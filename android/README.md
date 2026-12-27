@@ -9,12 +9,19 @@ the phone.
 | --- | --- |
 | home | start a new scan or try the app without a camera |
 | setup | distance and height of the phone, size of the object, number of photos, detail |
-| capture | live image, reference photo, one button per photo, "check outline" |
+| capture | live image with the recognized object marked, reference photo, one button per photo |
 | result | progress, rotatable preview of the model, where to save it, export as STL |
 
 The interface speaks Korean when the phone has a font that can draw Hangul - that is the
 case on every Korean phone and on most others.  Without such a font the application stays
 English instead of drawing empty boxes (`photo3d/texts.py`).
+
+The live image is not the raw picture of the camera: it is turned upright (the sensor of a
+phone camera is built in sideways, so its pictures arrive lying on their side) and the area
+that the reconstruction would use is tinted.  Whether the object is recognized can therefore
+be seen *before* the photo, together with a sentence that says what is wrong.  "turn the
+image" corrects the direction by hand if the phone reports it wrongly; it is settled before
+the first photo, because all photos of a session have to be turned the same way.
 
 The reference photo of the empty background is the first step and the one that decides
 whether a scan works at all: it is what tells the object from everything behind it.  The

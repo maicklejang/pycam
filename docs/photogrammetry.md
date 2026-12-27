@@ -186,7 +186,9 @@ stores it next to the photos - as an STL file and, with the texture switched on,
 as `model.obj`, `model.mtl` and `model.png`.
 
 The interface of the app is Korean on a phone whose fonts can draw Hangul, and English
-otherwise.  The reference photo of the empty background is its first step, because that is
+otherwise.  The live image shows what the app recognizes - the area that would be used is tinted while
+the phone is being aimed - and it is turned upright, because the camera sensor of a phone is
+built in sideways.  The reference photo of the empty background is its first step, because that is
 what makes the difference between a usable scan and a pile of background: after every photo
 the app reports what it recognized.  The finished model can be written into the folder of
 the scan or into the Downloads or Documents folder of the phone.

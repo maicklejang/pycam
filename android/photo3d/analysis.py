@@ -26,13 +26,16 @@ from pycam.Photogrammetry.images import resize_to_max
 from pycam.Photogrammetry.silhouette import (SilhouetteConfig, extract_mask, mask_quality,
                                              score_mask)
 
+from photo3d.texts import _
+
 HIGHLIGHT = np.array((255, 90, 60), dtype=np.float32)
 
 
-def check_outline(image, background=None, max_size=480):
-    """ mark the recognized object inside a photo and judge what was found
+def analyze_outline(image, background=None, max_size=480, quick=False):
+    """ find the object in a photo
 
-    @returns: a tuple of the marked image and a dictionary describing the outline
+    @param quick: skip the slow refinement of the edges (for the live preview)
+    @returns: a tuple of the scaled photo, the recognized mask and its description
     """
     small, _ = resize_to_max(image, max_size)
     reference = None
@@ -41,12 +44,30 @@ def check_outline(image, background=None, max_size=480):
         if reference.shape != small.shape:
             reference = None
     method = "background" if reference is not None else "chroma"
-    mask = extract_mask(small, background=reference, config=SilhouetteConfig(method=method))
+    config = SilhouetteConfig(method=method, refine_edges=False if quick else "auto")
+    mask = extract_mask(small, background=reference, config=config)
     quality = mask_quality(mask)
     quality["score"] = score_mask(mask)
-    overlay = small.astype(np.float32)
-    overlay[mask] = 0.45 * overlay[mask] + 0.55 * HIGHLIGHT
-    return np.clip(overlay, 0, 255).astype(np.uint8), quality
+    return small, mask, quality
+
+
+def highlight(image, mask):
+    """ tint the recognized area of a photo """
+    marked = np.asarray(image, dtype=np.float32)
+    if mask is None or mask.shape != marked.shape[:2]:
+        return np.asarray(image, dtype=np.uint8)
+    marked = marked.copy()
+    marked[mask] = 0.45 * marked[mask] + 0.55 * HIGHLIGHT
+    return np.clip(marked, 0, 255).astype(np.uint8)
+
+
+def check_outline(image, background=None, max_size=480):
+    """ mark the recognized object inside a photo and judge what was found
+
+    @returns: a tuple of the marked image and a dictionary describing the outline
+    """
+    small, mask, quality = analyze_outline(image, background, max_size)
+    return highlight(small, mask), quality
 
 
 def outline_overlay(image, background=None, max_size=480):
@@ -69,19 +90,19 @@ def describe_outline(quality):
     """
     area = float(quality.get("area_fraction", 0.0))
     if area <= 0.005:
-        return "no object was found - use a background with more contrast", False
+        return _("no object was found - use a background with more contrast"), False
     if area > 0.6:
-        return "almost the whole photo is marked - the background is not uniform", False
+        return _("almost the whole photo is marked - the background is not uniform"), False
     if quality.get("touches_border"):
-        return ("the marked area reaches the edge of the photo - the background is being "
-                "taken for the object, or the object does not fit into the picture"), False
+        return _("the marked area reaches the edge of the photo - the background is being "
+                 "taken for the object, or the object does not fit into the picture"), False
     if float(quality.get("fill_ratio", 1.0)) < 0.35:
-        return ("the marked area is scattered instead of being one solid shape - the "
-                "background is not uniform enough"), False
+        return _("the marked area is scattered instead of being one solid shape - the "
+                 "background is not uniform enough"), False
     if float(quality.get("center_offset", 0.0)) > 0.45:
-        return "the marked area is not in the middle - aim the camera at the object", False
+        return _("the marked area is not in the middle - aim the camera at the object"), False
     if area < 0.04:
-        return ("the object fills only {:.0f}% of the photo - move the phone closer, "
-                "otherwise the model stays coarse".format(100 * area)), True
-    return "the marked area is used for the model ({:.0f}% of the photo)".format(
+        return _("the object fills only {:.0f}% of the photo - move the phone closer, "
+                 "otherwise the model stays coarse").format(100 * area), True
+    return _("the marked area is used for the model ({:.0f}% of the photo)").format(
         100 * area), True

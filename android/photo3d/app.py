@@ -58,6 +58,10 @@ class Photo3DApp(App):
         self.shot_count = 24
         self.detail = "normal"
         self.texture = True
+        # the camera sensor of a phone is built in sideways - this turns its pictures
+        # upright again, and the user can correct it on the capture screen
+        from photo3d.camera_provider import detect_rotation
+        self.camera_rotation = detect_rotation()
 
     def build(self):
         # Korean texts need a font that contains the Hangul syllables; without one the

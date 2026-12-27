@@ -48,6 +48,10 @@ class BaseCameraProvider:
 
     name = "none"
     description = "no camera"
+    # how far the pictures of this camera have to be turned to stand upright (degrees,
+    # counterclockwise).  The sensor of a phone camera is built in sideways, so its
+    # pictures arrive lying on their side.
+    rotation = 0
 
     def create_widget(self):
         """ return the widget that shows the live image """
@@ -59,6 +63,18 @@ class BaseCameraProvider:
     def stop(self):
         pass
 
+    def latest_frame(self):
+        """ return the newest image without using it up (or None)
+
+        This is what the live preview and the recognition feedback work on: asking for it
+        must not move a turntable or count as a photo.
+        """
+        return turn_upright(self._raw_frame(), self.rotation)
+
+    def _raw_frame(self):
+        """ return the newest image as the camera delivers it (or None) """
+        return None
+
     def capture(self):
         """ return the current image as an RGB array (shape: height x width x 3) """
         raise NotImplementedError
@@ -69,6 +85,40 @@ class BaseCameraProvider:
         The user is asked to remove the object first, so the current image is used.
         """
         return self.capture()
+
+
+def turn_upright(image, rotation):
+    """ turn an image by a multiple of 90 degrees (counterclockwise) """
+    if image is None:
+        return None
+    steps = int(round((rotation % 360) / 90.0)) % 4
+    if steps == 0:
+        return image
+    return np.ascontiguousarray(np.rot90(image, steps))
+
+
+def detect_rotation():
+    """ find out how far the pictures of the camera have to be turned
+
+    A phone reports two angles: how the camera sensor is built into the housing and how
+    the user is holding the device.  Their difference is the angle that makes the picture
+    stand upright.  Anything that cannot be read is answered with 90 degrees, which is
+    what nearly every phone in portrait needs.
+    """
+    if "ANDROID_ARGUMENT" not in os.environ:
+        return 0
+    try:
+        from jnius import autoclass
+        info = autoclass("android.hardware.Camera$CameraInfo")()
+        autoclass("android.hardware.Camera").getCameraInfo(0, info)
+        sensor = int(info.orientation)
+        activity = autoclass("org.kivy.android.PythonActivity").mActivity
+        display = activity.getWindowManager().getDefaultDisplay()
+        turns = {0: 0, 1: 90, 2: 180, 3: 270}.get(int(display.getRotation()), 0)
+        # the picture has to be turned back by what the sensor adds and the user takes away
+        return (360 - ((sensor - turns) % 360)) % 360
+    except Exception:
+        return 90
 
 
 def texture_to_array(texture):
@@ -139,10 +189,13 @@ class Camera4KivyProvider(BaseCameraProvider):
             # a single broken frame must not stop the preview
             pass
 
+    def _raw_frame(self):
+        return None if self._last_image is None else self._last_image
+
     def capture(self):
         if self._last_image is None:
             raise CameraError("the camera did not deliver an image yet")
-        return self._last_image.copy()
+        return turn_upright(self._last_image.copy(), self.rotation)
 
 
 class KivyCameraProvider(BaseCameraProvider):
@@ -184,10 +237,18 @@ class KivyCameraProvider(BaseCameraProvider):
         if self._camera is not None:
             self._camera.play = False
 
+    def _raw_frame(self):
+        if self._camera is None or self._camera.texture is None:
+            return None
+        try:
+            return texture_to_array(self._camera.texture)
+        except CameraError:
+            return None
+
     def capture(self):
         if self._camera is None:
             raise CameraError("the camera is not open")
-        return texture_to_array(self._camera.texture)
+        return turn_upright(texture_to_array(self._camera.texture), self.rotation)
 
 
 class DemoCameraProvider(BaseCameraProvider):
@@ -240,16 +301,19 @@ class DemoCameraProvider(BaseCameraProvider):
         if self._widget is not None:
             self._widget.texture = array_to_texture(self._photos[self._index])
 
+    def _raw_frame(self):
+        return self._photos[self._index]
+
     def capture(self):
         image = self._photos[self._index]
         # the virtual turntable moves on to the next position
         self._index = (self._index + 1) % len(self._photos)
         self._update_widget()
-        return image.copy()
+        return turn_upright(image.copy(), self.rotation)
 
     def capture_background(self):
         """ the virtual turntable without the object (the position is not advanced) """
-        return self._background.copy()
+        return turn_upright(self._background.copy(), self.rotation)
 
 
 def create_provider(preferred=None, **kwargs):

@@ -23,6 +23,7 @@ A few small building blocks for the user interface of the scanner application.
 from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
+from kivy.uix.image import Image as ImageWidget
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
@@ -98,3 +99,70 @@ def show_message(title, message):
     content.add_widget(action_button("close", popup.dismiss))
     popup.open()
     return popup
+
+
+class LivePreview(ImageWidget):
+    """ the live image of the camera with the recognized object marked on it
+
+    Two things happen here that make the photographing much easier: the image is turned
+    upright (the camera sensor of a phone is built in sideways) and the area that the
+    reconstruction would use is tinted - so it can be seen *before* the photo whether the
+    object is recognized at all.
+    """
+
+    # the live image is refreshed often, the recognition only now and then: it costs more
+    # and the scene hardly moves while the phone is being aimed
+    FRAME_INTERVAL = 1 / 10.0
+    CHECK_INTERVAL = 0.8
+
+    def __init__(self, provider, reference=None, on_verdict=None, **kwargs):
+        kwargs.setdefault("allow_stretch", True)
+        kwargs.setdefault("keep_ratio", True)
+        super().__init__(**kwargs)
+        self.provider = provider
+        self.reference = reference
+        self.on_verdict = on_verdict
+        self._mask = None
+        self._frame = None
+        self._events = []
+
+    def start(self):
+        from kivy.clock import Clock
+        self.stop()
+        self._events = [Clock.schedule_interval(self._show, self.FRAME_INTERVAL),
+                        Clock.schedule_interval(self._check, self.CHECK_INTERVAL)]
+        self._show(0)
+        self._check(0)
+
+    def stop(self):
+        for event in self._events:
+            event.cancel()
+        self._events = []
+
+    def _show(self, _dt):
+        from photo3d.analysis import highlight
+        from photo3d.camera_provider import array_to_texture
+        try:
+            frame = self.provider.latest_frame()
+        except Exception:
+            frame = None
+        if frame is None:
+            return
+        from pycam.Photogrammetry.images import resize_to_max
+        small, _scale = resize_to_max(frame, 480)
+        self._frame = small
+        self.texture = array_to_texture(highlight(small, self._mask))
+
+    def _check(self, _dt):
+        from photo3d.analysis import analyze_outline, describe_outline
+        frame = self._frame
+        if frame is None:
+            return
+        try:
+            _small, mask, quality = analyze_outline(frame, self.reference, quick=True)
+        except Exception:
+            # the feedback is a convenience - a broken frame must not stop the preview
+            return
+        self._mask = mask
+        if self.on_verdict is not None:
+            self.on_verdict(*describe_outline(quality))

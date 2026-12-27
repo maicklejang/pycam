@@ -86,6 +86,31 @@ TEXTS = {
     "recognized outline": "인식된 윤곽",
     "close": "닫기",
     "check failed": "확인 실패",
+    "turn the image": "화면 회전",
+    "The camera cannot be used:\n{}\n\nCheck whether this app is allowed to use the "
+    "camera in the settings of the phone.  'Try it without a camera' on the start screen "
+    "works in any case.":
+        "카메라를 쓸 수 없습니다:\n{}\n\n휴대폰 설정에서 이 앱의 카메라 권한을 "
+        "확인하세요. 시작 화면의 '카메라 없이 체험하기'는 언제든 됩니다.",
+    # what the live preview says about the recognized outline
+    "no object was found - use a background with more contrast":
+        "물체를 찾지 못했습니다 - 배경과 대비가 큰 곳에 놓으세요",
+    "almost the whole photo is marked - the background is not uniform":
+        "사진 거의 전체가 인식됐습니다 - 배경이 고르지 않습니다",
+    "the marked area reaches the edge of the photo - the background is being taken for "
+    "the object, or the object does not fit into the picture":
+        "인식 영역이 사진 가장자리에 닿습니다 - 배경이 물체로 잡혔거나 물체가 화면을 "
+        "벗어났습니다",
+    "the marked area is scattered instead of being one solid shape - the background is "
+    "not uniform enough":
+        "인식 영역이 한 덩어리가 아니라 흩어져 있습니다 - 배경이 고르지 않습니다",
+    "the marked area is not in the middle - aim the camera at the object":
+        "인식 영역이 가운데가 아닙니다 - 물체를 화면 가운데에 두세요",
+    "the object fills only {:.0f}% of the photo - move the phone closer, otherwise the "
+    "model stays coarse":
+        "물체가 사진의 {:.0f}%만 차지합니다 - 휴대폰을 더 가까이 가져가세요",
+    "the marked area is used for the model ({:.0f}% of the photo)":
+        "표시된 영역으로 모델을 만듭니다 (사진의 {:.0f}%)",
     # the result screen
     "building the model": "모델 만드는 중",
     "the model is ready": "모델 완성",
