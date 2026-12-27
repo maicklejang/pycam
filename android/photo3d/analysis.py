@@ -23,15 +23,16 @@ Feedback about the recognized outline while taking the photos.
 import numpy as np
 
 from pycam.Photogrammetry.images import resize_to_max
-from pycam.Photogrammetry.silhouette import SilhouetteConfig, extract_mask
+from pycam.Photogrammetry.silhouette import (SilhouetteConfig, extract_mask, mask_quality,
+                                             score_mask)
 
 HIGHLIGHT = np.array((255, 90, 60), dtype=np.float32)
 
 
-def outline_overlay(image, background=None, max_size=480):
-    """ mark the recognized object inside a photo
+def check_outline(image, background=None, max_size=480):
+    """ mark the recognized object inside a photo and judge what was found
 
-    @returns: a tuple of the marked image and the fraction of the photo that was recognized
+    @returns: a tuple of the marked image and a dictionary describing the outline
     """
     small, _ = resize_to_max(image, max_size)
     reference = None
@@ -41,6 +42,46 @@ def outline_overlay(image, background=None, max_size=480):
             reference = None
     method = "background" if reference is not None else "chroma"
     mask = extract_mask(small, background=reference, config=SilhouetteConfig(method=method))
+    quality = mask_quality(mask)
+    quality["score"] = score_mask(mask)
     overlay = small.astype(np.float32)
     overlay[mask] = 0.45 * overlay[mask] + 0.55 * HIGHLIGHT
-    return np.clip(overlay, 0, 255).astype(np.uint8), float(mask.mean())
+    return np.clip(overlay, 0, 255).astype(np.uint8), quality
+
+
+def outline_overlay(image, background=None, max_size=480):
+    """ mark the recognized object inside a photo
+
+    @returns: a tuple of the marked image and the fraction of the photo that was recognized
+    """
+    overlay, quality = check_outline(image, background, max_size)
+    return overlay, float(quality["area_fraction"])
+
+
+def describe_outline(quality):
+    """ turn the measured outline into one sentence for the user
+
+    The marked area alone does not say much: a background that is taken for the object
+    covers a plausible share of the photo as well.  What gives it away is its shape - it
+    reaches the edge of the photo, it is scattered, or it sits off to the side.
+
+    @returns: a tuple of the message and whether the outline can be used
+    """
+    area = float(quality.get("area_fraction", 0.0))
+    if area <= 0.005:
+        return "no object was found - use a background with more contrast", False
+    if area > 0.6:
+        return "almost the whole photo is marked - the background is not uniform", False
+    if quality.get("touches_border"):
+        return ("the marked area reaches the edge of the photo - the background is being "
+                "taken for the object, or the object does not fit into the picture"), False
+    if float(quality.get("fill_ratio", 1.0)) < 0.35:
+        return ("the marked area is scattered instead of being one solid shape - the "
+                "background is not uniform enough"), False
+    if float(quality.get("center_offset", 0.0)) > 0.45:
+        return "the marked area is not in the middle - aim the camera at the object", False
+    if area < 0.04:
+        return ("the object fills only {:.0f}% of the photo - move the phone closer, "
+                "otherwise the model stays coarse".format(100 * area)), True
+    return "the marked area is used for the model ({:.0f}% of the photo)".format(
+        100 * area), True

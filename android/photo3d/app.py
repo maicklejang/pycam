@@ -36,6 +36,7 @@ from pycam.Photogrammetry.silhouette import SilhouetteConfig
 from pycam.Photogrammetry.texturing import TextureConfig
 
 from photo3d import storage
+from photo3d.texts import install as install_korean
 from photo3d.camera_provider import CameraError, create_provider, default_provider_name
 from photo3d.screens import (DETAIL_LEVELS, CaptureScreen, HomeScreen, ResultScreen,
                              SetupScreen)
@@ -59,6 +60,9 @@ class Photo3DApp(App):
         self.texture = True
 
     def build(self):
+        # Korean texts need a font that contains the Hangul syllables; without one the
+        # application stays English instead of drawing rows of empty boxes
+        install_korean()
         Window.clearcolor = BACKGROUND
         manager = ScreenManager(transition=SlideTransition(duration=0.15))
         manager.app = self
@@ -152,9 +156,13 @@ class Photo3DApp(App):
             raise CameraError("there is no scan yet")
         return reconstruct(self.session, config=self.reconstruction_config(), progress=progress)
 
-    def save_result(self, result):
-        """ store the model next to the photos and return the written paths """
-        directory = self.session.directory
+    def save_result(self, result, directory=None):
+        """ store the model and return the written paths
+
+        @param directory: where the files are written (default: next to the photos)
+        """
+        directory = directory or self.session.directory
+        os.makedirs(directory, exist_ok=True)
         paths = [result.mesh.write_stl(os.path.join(directory, "model.stl"))]
         if result.mesh.has_texture:
             # the STL keeps the shape for PyCAM, the OBJ additionally carries the colors

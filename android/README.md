@@ -10,13 +10,27 @@ the phone.
 | home | start a new scan or try the app without a camera |
 | setup | distance and height of the phone, size of the object, number of photos, detail |
 | capture | live image, reference photo, one button per photo, "check outline" |
-| result | progress, rotatable preview of the model, export as STL |
+| result | progress, rotatable preview of the model, where to save it, export as STL |
+
+The interface speaks Korean when the phone has a font that can draw Hangul - that is the
+case on every Korean phone and on most others.  Without such a font the application stays
+English instead of drawing empty boxes (`photo3d/texts.py`).
+
+The reference photo of the empty background is the first step and the one that decides
+whether a scan works at all: it is what tells the object from everything behind it.  The
+button for the photos stays disabled until the reference photo is there (or until it is
+skipped deliberately, which only makes sense in front of an evenly colored surface).  After
+every photo the app says what it recognized, so a series cannot be wasted silently.
 
 The finished scan is stored in `Android/data/net.sourceforge.pycam.photo3d/files/scans/` on
 the internal memory of the phone: the photos, `session.json`, `model.stl`, `preview.png` and -
 with the texture switched on - `model.obj`, `model.mtl` and `model.png`.
 No permission is needed for that directory - connect the phone to a computer or use a file
 manager to fetch the STL file.
+
+The result screen offers the places that the model can be written to: the folder of the
+scan, the folder of all scans and - when Android lets the application write there - the
+Downloads and Documents folders of the phone.
 
 
 ## Installing the finished APK

@@ -25,7 +25,9 @@ machine without a screen.
 """
 
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 import pycam.Test
@@ -160,6 +162,56 @@ class TestAppSupport(pycam.Test.PycamTestCase):
 
 
 @requires_app
+class TestKoreanTexts(pycam.Test.PycamTestCase):
+    """ the interface switches to Korean only when a font can draw it """
+
+    def test_without_a_font_the_texts_stay_english(self):
+        from photo3d import texts
+        original = texts.korean_font
+        texts.korean_font = lambda: None
+        try:
+            self.assertFalse(texts.install())
+            self.assertFalse(texts.is_korean())
+            self.assertEqual(texts._("take photo"), "take photo")
+        finally:
+            texts.korean_font = original
+            texts.install()
+
+    def test_a_font_of_the_system_is_recognized(self):
+        from photo3d import texts
+        found = texts.korean_font()
+        if found is None:
+            self.skipTest("no font with Hangul is installed here")
+        self.assertTrue(os.path.isfile(found))
+
+    def test_every_text_of_the_interface_is_translated(self):
+        import ast
+        from photo3d import texts
+        source = os.path.join(os.path.dirname(os.path.dirname(texts.__file__)),
+                              "photo3d", "screens.py")
+        used = []
+        for node in ast.walk(ast.parse(open(source).read())):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == "_" and node.args
+                    and isinstance(node.args[0], ast.Constant)):
+                used.append(node.args[0].value)
+        self.assertGreater(len(used), 20)
+        missing = sorted({text for text in used if text not in texts.TEXTS})
+        self.assertEqual(missing, [], "without a Korean text: {}".format(missing))
+
+    def test_the_translation_is_used_once_a_font_is_there(self):
+        from photo3d import texts
+        found = texts.korean_font()
+        if found is None:
+            self.skipTest("no font with Hangul is installed here")
+        self.assertTrue(texts.install(font=found))
+        self.assertTrue(texts.is_korean())
+        self.assertEqual(texts._("take photo"), texts.TEXTS["take photo"])
+        # a text without a translation is shown as it is
+        self.assertEqual(texts._("not translated"), "not translated")
+
+
+@requires_app
 @requires_display
 class TestApplicationFlow(pycam.Test.PycamTestCase):
     """ drive the complete application: setup, photos, reconstruction and export """
@@ -182,8 +234,12 @@ class TestApplicationFlow(pycam.Test.PycamTestCase):
             setup._start()
             yield
             capture = manager.get_screen("capture")
+            # the reference photo decides whether the object can be told from the
+            # background at all, so it comes first
+            state["blocked_without_reference"] = capture.shot_button.disabled
             capture._capture_background()
             yield
+            state["allowed_with_reference"] = not capture.shot_button.disabled
             for _ in range(8):
                 capture._capture_shot()
                 yield
@@ -193,15 +249,24 @@ class TestApplicationFlow(pycam.Test.PycamTestCase):
             yield
             result = manager.get_screen("result")
             for _ in range(2000):
-                if result._result is not None or "could not" in result.headline.text:
+                if (result._result is not None) or result.failed:
                     break
                 yield
             state["headline"] = result.headline.text
             state["result"] = result._result
+            state["destinations"] = list(result._targets)
             if result._result is not None:
                 result._save()
                 yield
                 state["files"] = sorted(os.listdir(application.session.directory))
+                # the model can be written somewhere else as well
+                elsewhere = tempfile.mkdtemp(prefix="pycam-export-")
+                result._targets["elsewhere"] = elsewhere
+                result.destination.text = "elsewhere"
+                result._save()
+                yield
+                state["exported"] = sorted(os.listdir(elsewhere))
+                shutil.rmtree(elsewhere, ignore_errors=True)
             application.stop()
 
         def step(dt, iterator=[None]):
@@ -224,6 +289,10 @@ class TestApplicationFlow(pycam.Test.PycamTestCase):
         self.assertAlmostEqual(mesh.size[2], 90.0, delta=10.0)
         self.assertIn("model.stl", state["files"])
         self.assertIn("session.json", state["files"])
+        self.assertTrue(state["blocked_without_reference"])
+        self.assertTrue(state["allowed_with_reference"])
+        self.assertTrue(state["destinations"], "no place to save the model was offered")
+        self.assertIn("model.stl", state["exported"])
 
 
 if __name__ == "__main__":

@@ -37,6 +37,7 @@ from kivy.uix.spinner import Spinner
 
 from photo3d import storage
 from photo3d.camera_provider import CameraError, array_to_texture
+from photo3d.texts import _, warning as translate_warning
 from photo3d.widgets import (ACCENT, MUTED, WARNING, LabeledInput, action_button, body_label,
                              show_message, title_label)
 
@@ -65,13 +66,13 @@ class HomeScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         layout = BoxLayout(orientation="vertical", padding=dp(18), spacing=dp(10))
-        layout.add_widget(title_label("PyCAM 3D scanner"))
+        layout.add_widget(title_label(_("PyCAM 3D scanner")))
         layout.add_widget(body_label(
             "Photograph an object on a turntable and turn the photos into a 3D model "
             "(STL) for milling or printing.", size_hint_y=None, height=dp(60)))
-        layout.add_widget(action_button("new scan", self._new_scan, primary=True))
-        layout.add_widget(action_button("try it without a camera", self._demo_scan))
-        layout.add_widget(action_button("how it works", self._show_help))
+        layout.add_widget(action_button(_("new scan"), self._new_scan, primary=True))
+        layout.add_widget(action_button(_("try it without a camera"), self._demo_scan))
+        layout.add_widget(action_button(_("how it works"), self._show_help))
         self.status = body_label("", size_hint_y=None, height=dp(80))
         layout.add_widget(self.status)
         layout.add_widget(BoxLayout())
@@ -90,7 +91,10 @@ class HomeScreen(Screen):
         self.manager.current = "setup"
 
     def _show_help(self):
-        show_message("how it works", HELP_TEXT)
+        # the help is one long text - "HELP_TEXT" is its key in the translation
+        translated = _("HELP_TEXT")
+        show_message(_("how it works"),
+                     HELP_TEXT if translated == "HELP_TEXT" else translated)
 
 
 class SetupScreen(Screen):
@@ -98,10 +102,10 @@ class SetupScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         layout = BoxLayout(orientation="vertical", padding=dp(18), spacing=dp(8))
-        layout.add_widget(title_label("capture setup"))
-        layout.add_widget(body_label(
+        layout.add_widget(title_label(_("capture setup")))
+        layout.add_widget(body_label(_(
             "Measure the distance and the height of the phone - they define the size of the "
-            "model. The object size describes the volume that is searched.",
+            "model. The object size describes the volume that is searched."),
             size_hint_y=None, height=dp(58)))
         self.fields = {}
         for key, caption, value in (("distance", "phone distance", 350),
@@ -109,12 +113,12 @@ class SetupScreen(Screen):
                                     ("object_diameter", "object diameter", 120),
                                     ("object_height", "object height", 120),
                                     ("fov", "field of view", 50)):
-            field = LabeledInput(caption, value, unit="deg" if key == "fov" else "mm")
+            field = LabeledInput(_(caption), value, unit="deg" if key == "fov" else "mm")
             self.fields[key] = field
             layout.add_widget(field)
         row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44),
                         spacing=dp(6))
-        row.add_widget(Label(text="photos per turn", font_size=sp(14), size_hint_x=0.55,
+        row.add_widget(Label(text=_("photos per turn"), font_size=sp(14), size_hint_x=0.55,
                              halign="left"))
         self.count = Spinner(text="24", values=("12", "16", "24", "36"), size_hint_x=0.45,
                              font_size=sp(16))
@@ -122,22 +126,25 @@ class SetupScreen(Screen):
         layout.add_widget(row)
         row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44),
                         spacing=dp(6))
-        row.add_widget(Label(text="detail", font_size=sp(14), size_hint_x=0.55, halign="left"))
-        self.detail = Spinner(text="normal", values=tuple(DETAIL_LEVELS), size_hint_x=0.45,
-                              font_size=sp(16))
+        row.add_widget(Label(text=_("detail"), font_size=sp(14), size_hint_x=0.55,
+                             halign="left"))
+        # the spinners show the translated words but keep working with the English keys
+        self._levels = {_(level): level for level in DETAIL_LEVELS}
+        self.detail = Spinner(text=_("normal"), values=tuple(self._levels),
+                              size_hint_x=0.45, font_size=sp(16))
         row.add_widget(self.detail)
         layout.add_widget(row)
         row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44),
                         spacing=dp(6))
-        row.add_widget(Label(text="colors (texture)", font_size=sp(14), size_hint_x=0.55,
+        row.add_widget(Label(text=_("colors (texture)"), font_size=sp(14), size_hint_x=0.55,
                              halign="left"))
-        self.texture = Spinner(text="on", values=("on", "off"), size_hint_x=0.45,
+        self.texture = Spinner(text=_("on"), values=(_("on"), _("off")), size_hint_x=0.45,
                                font_size=sp(16))
         row.add_widget(self.texture)
         layout.add_widget(row)
         layout.add_widget(BoxLayout())
-        layout.add_widget(action_button("start", self._start, primary=True))
-        layout.add_widget(action_button("back", self._back))
+        layout.add_widget(action_button(_("start"), self._start, primary=True))
+        layout.add_widget(action_button(_("back"), self._back))
         self.add_widget(layout)
 
     def _back(self):
@@ -147,13 +154,16 @@ class SetupScreen(Screen):
         values = {key: field.value for key, field in self.fields.items()}
         missing = [key for key, value in values.items() if value is None or value <= 0]
         if missing:
-            show_message("please check the setup",
-                         "these values have to be positive numbers: {}"
-                         .format(", ".join(sorted(missing))))
+            show_message(_("please check the setup"),
+                         _("these values have to be positive numbers: {}")
+                         .format(", ".join(_(key.replace("_", " ")) for key
+                                           in sorted(missing))))
             return
         application = self.manager.app
-        application.start_session(values, int(self.count.text), self.detail.text,
-                                  texture=(self.texture.text == "on"))
+        # the spinner may show a translated word - the application works with the key
+        detail = self._levels.get(self.detail.text, self.detail.text)
+        application.start_session(values, int(self.count.text), detail,
+                                  texture=(self.texture.text != _("off")))
         self.manager.current = "capture"
 
 
@@ -163,26 +173,33 @@ class CaptureScreen(Screen):
         super().__init__(**kwargs)
         self.layout = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
         self.headline = Label(text="", font_size=sp(18), bold=True, size_hint_y=None,
-                              height=dp(30))
+                              height=dp(38))
         self.layout.add_widget(self.headline)
         self.hint = body_label("", size_hint_y=None, height=dp(38))
         self.layout.add_widget(self.hint)
+        # what the separation of object and background made of the last photo
+        self.verdict = body_label("", size_hint_y=None, height=dp(38))
+        self.layout.add_widget(self.verdict)
         self.preview_area = BoxLayout(orientation="vertical")
         self.layout.add_widget(self.preview_area)
-        self.background_button = action_button("reference photo (empty turntable)",
+        self.background_button = action_button(_("reference photo (empty turntable)"),
                                                self._capture_background)
         self.layout.add_widget(self.background_button)
-        self.shot_button = action_button("take photo", self._capture_shot, primary=True)
+        self.skip_button = action_button(_("skip the reference photo"),
+                                         self._skip_background, height=dp(40))
+        self.layout.add_widget(self.skip_button)
+        self.shot_button = action_button(_("take photo"), self._capture_shot, primary=True)
         self.layout.add_widget(self.shot_button)
+        self._skipped_reference = False
         row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48),
                         spacing=dp(8))
-        row.add_widget(action_button("undo", self._undo, height=dp(48)))
-        self.outline_button = action_button("check outline", self._check_outline, height=dp(48))
+        row.add_widget(action_button(_("undo"), self._undo, height=dp(48)))
+        self.outline_button = action_button(_("check outline"), self._check_outline, height=dp(48))
         row.add_widget(self.outline_button)
         self.layout.add_widget(row)
-        self.build_button = action_button("build 3D model", self._build)
+        self.build_button = action_button(_("build 3D model"), self._build)
         self.layout.add_widget(self.build_button)
-        self.layout.add_widget(action_button("cancel", self._cancel, height=dp(44)))
+        self.layout.add_widget(action_button(_("cancel"), self._cancel, height=dp(44)))
         self.add_widget(self.layout)
         self._widget = None
 
@@ -211,26 +228,31 @@ class CaptureScreen(Screen):
         application = self.manager.app
         taken = len(application.session)
         total = application.shot_count
-        self.headline.text = "photo {} of {}".format(min(taken + 1, total), total)
+        self.headline.text = _("photo {} of {}").format(min(taken + 1, total), total)
         step = 360.0 / total
-        if application.session.background:
-            self.background_button.text = "reference photo stored"
+        reference = bool(application.session.background)
+        if reference:
+            self.background_button.text = _("reference photo stored")
             self.background_button.background_color = ACCENT
-        if taken == 0:
-            self.hint.text = ("Take the reference photo of the empty turntable first, then "
-                              "put the object in the middle and take the first photo.")
+        ready = reference or self._skipped_reference
+        if not ready:
+            self.hint.text = _("Take the reference photo of the empty background first - "
+                               "it is what tells the object from everything behind it.")
+        elif taken == 0:
+            self.hint.text = _("Put the object in the middle and take the first photo.")
         elif taken < total:
-            self.hint.text = ("Turn the table by {:.0f} degrees and take the next photo. "
-                              "Do not move the phone.".format(step))
+            self.hint.text = _("Turn the table by {:.0f} degrees and take the next photo. "
+                               "Do not move the phone.").format(step)
         else:
-            self.hint.text = "The turn is complete - build the model now."
+            self.hint.text = _("The turn is complete - build the model now.")
         without_camera = self._widget is None
-        self.shot_button.disabled = without_camera or (taken >= total)
-        self.background_button.disabled = without_camera
+        self.shot_button.disabled = without_camera or (taken >= total) or not ready
+        self.background_button.disabled = without_camera or (taken > 0)
+        self.skip_button.disabled = without_camera or reference or self._skipped_reference
         self.outline_button.disabled = without_camera
         self.build_button.disabled = taken < 6
-        self.build_button.text = ("build 3D model" if taken >= 6
-                                  else "build 3D model (at least 6 photos)")
+        self.build_button.text = (_("build 3D model") if taken >= 6
+                                  else _("build 3D model (at least 6 photos)"))
 
     def _provider(self):
         """ return the camera or explain why there is none """
@@ -243,24 +265,52 @@ class CaptureScreen(Screen):
         try:
             return self._provider().capture()
         except CameraError as exc:
-            show_message("no image", str(exc))
+            show_message(_("no image"), str(exc))
             return None
 
     def _capture_background(self):
         try:
             image = self._provider().capture_background()
         except CameraError as exc:
-            show_message("no image", str(exc))
+            show_message(_("no image"), str(exc))
             return
         self.manager.app.store_background(image)
         self._update_state()
+
+    def _skip_background(self):
+        """ continue without a reference photo - only sensible in front of plain paper """
+        self._skipped_reference = True
+        self._update_state()
+        show_message(_("without a reference photo"),
+                     _("The object is then told from the background by its color alone. "
+                       "That only works in front of an evenly colored surface - a sheet of "
+                       "paper behind and below the object. On a desk with cables, tools or "
+                       "a patterned surface the scan will fail."))
 
     def _capture_shot(self):
         image = self._grab()
         if image is None:
             return
         self.manager.app.store_shot(image)
+        self._report_outline(image)
         self._update_state()
+
+    def _report_outline(self, image):
+        """ say right away when the object was not recognized properly
+
+        Checking this after every photo is what keeps a whole series from being wasted:
+        the outline of the first photo already shows whether the background works.
+        """
+        from photo3d.analysis import check_outline, describe_outline
+        try:
+            _, quality = check_outline(image, self.manager.app.background_image)
+        except Exception:
+            # the feedback is a convenience - it must never stop the capture
+            self.verdict.text = ""
+            return
+        message, usable = describe_outline(quality)
+        self.verdict.text = message if not usable else ""
+        self.verdict.color = WARNING
 
     def _undo(self):
         self.manager.app.remove_last_shot()
@@ -271,34 +321,22 @@ class CaptureScreen(Screen):
         image = self._grab()
         if image is None:
             return
-        from photo3d.analysis import outline_overlay
+        from photo3d.analysis import check_outline, describe_outline
         try:
-            overlay, coverage = outline_overlay(image, self.manager.app.background_image)
+            overlay, quality = check_outline(image, self.manager.app.background_image)
         except Exception as exc:
-            show_message("check failed", str(exc))
+            show_message(_("check failed"), str(exc))
             return
         content = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(10))
         picture = ImageWidget(allow_stretch=True, keep_ratio=True)
         picture.texture = array_to_texture(overlay)
         content.add_widget(picture)
-        if coverage <= 0.005:
-            message = "no object was found - try a background with more contrast"
-            color = WARNING
-        elif coverage < 0.04:
-            message = ("the object fills only {:.0f}% of the photo - move the phone closer, "
-                       "otherwise the model stays coarse".format(100 * coverage))
-            color = WARNING
-        elif coverage > 0.6:
-            message = "almost the whole photo is marked - the background is not uniform"
-            color = WARNING
-        else:
-            message = "the marked area is used for the model ({:.0f}% of the photo)".format(
-                100 * coverage)
-            color = MUTED
-        content.add_widget(body_label(message, color=color, size_hint_y=None, height=dp(46)))
+        message, usable = describe_outline(quality)
+        content.add_widget(body_label(message, color=MUTED if usable else WARNING,
+                                      size_hint_y=None, height=dp(62)))
         from kivy.uix.popup import Popup
-        popup = Popup(title="recognized outline", content=content, size_hint=(0.95, 0.8))
-        content.add_widget(action_button("close", popup.dismiss))
+        popup = Popup(title=_("recognized outline"), content=content, size_hint=(0.95, 0.8))
+        content.add_widget(action_button(_("close"), popup.dismiss))
         popup.open()
 
     def _build(self):
@@ -313,8 +351,8 @@ class ResultScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         layout = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(8))
-        self.headline = Label(text="building the model", font_size=sp(18), bold=True,
-                              size_hint_y=None, height=dp(30))
+        self.headline = Label(text=_("building the model"), font_size=sp(18),
+                              bold=True, size_hint_y=None, height=dp(38))
         layout.add_widget(self.headline)
         self.progress = ProgressBar(max=100.0, size_hint_y=None, height=dp(16))
         layout.add_widget(self.progress)
@@ -328,24 +366,44 @@ class ResultScreen(Screen):
         layout.add_widget(self.slider)
         self.details = body_label("", size_hint_y=None, height=dp(60))
         layout.add_widget(self.details)
-        self.save_button = action_button("save STL", self._save, primary=True)
+        row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44),
+                        spacing=dp(6))
+        row.add_widget(Label(text=_("save to"), font_size=sp(14), size_hint_x=0.4,
+                             color=MUTED))
+        self.destination = Spinner(text="", values=(), size_hint_x=0.6, font_size=sp(15))
+        row.add_widget(self.destination)
+        layout.add_widget(row)
+        self.save_button = action_button(_("save STL"), self._save, primary=True)
         self.save_button.disabled = True
         layout.add_widget(self.save_button)
-        layout.add_widget(action_button("back to the photos", self._back, height=dp(44)))
+        layout.add_widget(action_button(_("back to the photos"), self._back, height=dp(44)))
         self.add_widget(layout)
         self._result = None
         self._render_pending = False
+        self._targets = {}
+        self.failed = False
 
     def on_pre_enter(self):
         self._result = None
+        self.failed = False
         self.save_button.disabled = True
         self.slider.disabled = True
         self.progress.value = 0
         self.details.text = ""
-        self.status.text = "starting"
-        self.headline.text = "building the model"
+        self.status.text = _("starting")
+        self.headline.text = _("building the model")
+        self._collect_targets()
         thread = threading.Thread(target=self._run, daemon=True)
         thread.start()
+
+    def _collect_targets(self):
+        """ offer the places that the model can be written to """
+        session = self.manager.app.session
+        directory = session.directory if session is not None else None
+        targets = storage.export_targets(directory)
+        self._targets = {_(name): path for name, path in targets}
+        self.destination.values = tuple(self._targets)
+        self.destination.text = next(iter(self._targets), "")
 
     def _run(self):
         application = self.manager.app
@@ -363,7 +421,8 @@ class ResultScreen(Screen):
 
     @mainthread
     def _failed(self, message, details):
-        self.headline.text = "the model could not be built"
+        self.failed = True
+        self.headline.text = _("the model could not be built")
         self.status.text = message
         self.details.text = details.strip().splitlines()[-1]
         self.progress.value = 0
@@ -371,13 +430,14 @@ class ResultScreen(Screen):
     @mainthread
     def _finished(self, result):
         self._result = result
-        self.headline.text = "the model is ready"
+        self.headline.text = _("the model is ready")
         self.progress.value = 100
         size = result.mesh.size
         self.status.text = "{:.0f} x {:.0f} x {:.0f} mm, {} triangles".format(
             size[0], size[1], size[2], len(result.mesh.faces))
-        self.details.text = ("\n".join(result.warnings[:2]) if result.warnings
-                             else "the surface is closed and ready for machining")
+        self.details.text = ("\n".join(translate_warning(text)
+                                       for text in result.warnings[:2]) if result.warnings
+                             else _("the surface is closed and ready for machining"))
         self.save_button.disabled = False
         self.slider.disabled = False
         self._render()
@@ -396,13 +456,16 @@ class ResultScreen(Screen):
         self.picture.texture = array_to_texture(image)
 
     def _save(self):
+        directory = self._targets.get(self.destination.text)
         try:
-            paths = self.manager.app.save_result(self._result)
+            paths = self.manager.app.save_result(self._result, directory)
         except Exception as exc:
-            show_message("saving failed", str(exc))
+            show_message(_("saving failed"), str(exc))
             return
-        show_message("saved", "\n\n".join(storage.describe_location(path) for path in paths)
-                     + "\n\nCopy the STL file to your computer to use it with PyCAM.")
+        show_message(_("saved"),
+                     "\n\n".join(storage.describe_location(path) for path in paths)
+                     + "\n\n"
+                     + _("Copy the STL file to your computer to use it with PyCAM."))
 
     def _back(self):
         self.manager.current = "capture"

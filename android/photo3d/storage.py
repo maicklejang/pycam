@@ -71,6 +71,56 @@ def new_scan_directory(prefix="scan"):
     return directory
 
 
+def _writable(path):
+    return bool(path) and os.path.isdir(path) and os.access(path, os.W_OK)
+
+
+def _external_root():
+    """ the root of the shared storage of the phone (or the home directory) """
+    if not is_android():
+        return os.path.expanduser("~")
+    try:
+        from android.storage import primary_external_storage_path
+        return primary_external_storage_path()
+    except Exception:
+        for candidate in ("/storage/emulated/0", "/sdcard"):
+            if os.path.isdir(candidate):
+                return candidate
+    return None
+
+
+def export_targets(scan_directory=None):
+    """ return the places where the finished model can be stored
+
+    The folder of the scan always works - it belongs to the application and needs no
+    permission.  The shared folders of the phone are offered as well, but only when they
+    can really be written to: from Android 11 on an application may not write everywhere
+    any more.
+
+    @returns: a list of (name, directory) pairs, the first one being the default
+    """
+    targets = []
+    if scan_directory:
+        targets.append(("scan folder", scan_directory))
+    targets.append(("all scans", scans_root()))
+    root = _external_root()
+    if root:
+        for name, folder in (("Downloads", "Download"), ("Documents", "Documents")):
+            candidate = os.path.join(root, folder)
+            if _writable(candidate):
+                targets.append((name, candidate))
+    # no duplicates, and only what exists
+    seen = set()
+    result = []
+    for name, directory in targets:
+        full = os.path.abspath(os.path.expanduser(directory))
+        if full in seen or not _writable(full):
+            continue
+        seen.add(full)
+        result.append((name, full))
+    return result
+
+
 def list_scan_directories():
     """ return the existing scans, newest first """
     root = scans_root()

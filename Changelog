@@ -10,6 +10,9 @@ Version 0.7.0 - 2017-12-??
    carry and the brightness of the photos is evened out before they are mixed
  * pycam-photo3d: the surface of a model stays closed where the carved volume touches
    itself along an edge only
+ * Android application: Korean user interface (when the phone has a font for it), the
+   reference photo of the empty background is a required first step, the recognized
+   outline is reported after every photo and the model can be saved into a chosen folder
  * new Android application ("android/"): the same scanner running on a phone
  * switch to Python3 (removing support for Python2)
  * switch to GTK3 (from GTK2)

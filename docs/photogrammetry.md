@@ -185,6 +185,12 @@ The same reconstruction runs on a phone: the app photographs the object, builds 
 stores it next to the photos - as an STL file and, with the texture switched on, additionally
 as `model.obj`, `model.mtl` and `model.png`.
 
+The interface of the app is Korean on a phone whose fonts can draw Hangul, and English
+otherwise.  The reference photo of the empty background is its first step, because that is
+what makes the difference between a usable scan and a pile of background: after every photo
+the app reports what it recognized.  The finished model can be written into the folder of
+the scan or into the Downloads or Documents folder of the phone.
+
 The finished APK of the last build can be installed directly, without a GitHub account:
 
 ```
