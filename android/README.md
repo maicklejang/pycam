@@ -45,6 +45,11 @@ where its label is.  With it, the faint parts of the object are found as well: t
 a rendered white bottle grew from 48 mm to 107 mm (its true height is 100 mm) when the
 reference photo was there.
 
+Turn the object, not the phone, and do not push the object sideways while you turn it.  The
+carving intersects all the photos, so a photo in which the object sits somewhere else cuts
+into the model.  A tolerance now absorbs a few such photos, and the result screen says how
+much the object moved when it was too much to absorb.
+
 The result screen offers the places that the model can be written to: the folder of the
 scan, the folder of all scans and the Downloads folder of the phone.  A shared folder is
 only offered when a file can really be created in it - from Android 11 on an application

@@ -73,6 +73,17 @@ def _add_rig_arguments(parser):
                        help="horizontal field of view of the camera in degrees")
 
 
+def _tolerance(value):
+    """ the vote tolerance: a number of photos or "auto" """
+    if str(value).strip().lower() == "auto":
+        return "auto"
+    try:
+        return int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "expected a number of photos or \"auto\", not {!r}".format(value))
+
+
 def _add_reconstruction_arguments(parser):
     group = parser.add_argument_group("reconstruction")
     group.add_argument("--resolution", type=int, default=160,
@@ -83,8 +94,9 @@ def _add_reconstruction_arguments(parser):
                        help="how the object is separated from the background")
     group.add_argument("--threshold", type=float,
                        help="fixed separation threshold (default: determined automatically)")
-    group.add_argument("--max-missing-views", type=int, default=0,
-                       help="how many photos may miss the object before a voxel is removed")
+    group.add_argument("--max-missing-views", type=_tolerance, default="auto",
+                       help="how many photos may miss the object before a voxel is removed "
+                            "(\"auto\" picks one in eight, at most three)")
     group.add_argument("--smoothing", type=int, default=2,
                        help="number of mesh smoothing passes")
     group.add_argument("--object-size", type=float,

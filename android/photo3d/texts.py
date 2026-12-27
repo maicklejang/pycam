@@ -182,6 +182,15 @@ WARNINGS = (
      "'{}' 에서는 윤곽이 사진 거의 전체를 덮습니다 - 배경이 물체로 인식되고 있습니다"),
     (r"^the object touches the border of '(.*)' - parts of it may be missing$",
      "'{}' 에서 물체가 사진 가장자리에 닿습니다 - 일부가 빠질 수 있습니다"),
+    (r"^the model uses only (\d+) % of the search volume \(it measures (.*)\) - entering "
+     r"the real size of the object makes the model much finer$",
+     "모델이 탐색 영역의 {}% 만 사용합니다 (크기 {}) - 물체의 실제 크기를 입력하면 "
+     "훨씬 세밀해집니다"),
+    (r"^the object does not sit still in the photos \((\d+) % of its height up and down, "
+     r"(\d+) % sideways\) - keep the phone in one place and turn the object without "
+     r"pushing it$",
+     "사진마다 물체 위치가 흔들립니다 (위아래 {}%, 좌우 {}%) - 폰을 한 자리에 두고 "
+     "물체만 밀지 말고 돌리세요"),
     (r"^ignoring (\d+) photo\(s\) whose silhouette does not fit to the others: (.*)$",
      "윤곽이 다른 사진들과 맞지 않는 사진 {}장을 제외했습니다: {}"),
     (r"^the silhouettes differ a lot in size - the separation of object and background is "

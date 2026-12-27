@@ -47,7 +47,7 @@ class ReconstructionConfig:
     """ all tunable parameters of the reconstruction """
 
     def __init__(self, resolution=160, coarse_resolution=48, max_image_size=900,
-                 silhouette=None, max_missing_views=0, outside_is_background="auto",
+                 silhouette=None, max_missing_views="auto", outside_is_background="auto",
                  field_smoothing=1, mesh_smoothing=2, remove_small_parts=True,
                  object_size=None, center_model=True, debug_directory=None,
                  drop_outlier_views=True, texture=False, texture_config=None, auto_aim=True):
@@ -62,7 +62,9 @@ class ReconstructionConfig:
         self.coarse_resolution = int(coarse_resolution)
         self.max_image_size = None if max_image_size is None else int(max_image_size)
         self.silhouette = silhouette or SilhouetteConfig()
-        self.max_missing_views = int(max_missing_views)
+        # "auto" picks a tolerance that fits the number of photos (see vote_tolerance)
+        self.max_missing_views = ("auto" if max_missing_views == "auto"
+                                  else int(max_missing_views))
         # "auto" lets every photo decide for itself (see judge_outside_per_view)
         self.outside_is_background = ("auto" if outside_is_background == "auto"
                                       else bool(outside_is_background))
@@ -158,6 +160,34 @@ def overlay_mask(image, mask):
         result[mask] = 0.65 * result[mask] + 0.35 * np.array((0.0, 255.0, 0.0))
         result[outline] = np.array((255.0, 0.0, 0.0))
     return np.clip(result, 0, 255).astype(np.uint8)
+
+
+def series_wobble(masks):
+    """ how much the object jumps around between the photos (relative to its own size)
+
+    On a turntable the camera does not move, so the top and the bottom of the object stay at
+    the same height in every photo and its middle stays on the same column.  When they do
+    not, the object was nudged while it was turned or the phone was held differently - and
+    the carving, which intersects all the photos, then cuts into the object.
+
+    @returns: a tuple of the up and down movement and the sideways movement, both as a share
+        of the height of the object in the photo (0.0 when there is nothing to measure)
+    """
+    tops, bottoms, middles, heights = [], [], [], []
+    for mask in masks:
+        rows = np.flatnonzero(np.asarray(mask).any(axis=1))
+        columns = np.flatnonzero(np.asarray(mask).any(axis=0))
+        if (rows.size == 0) or (columns.size == 0):
+            continue
+        tops.append(float(rows[0]))
+        bottoms.append(float(rows[-1]))
+        middles.append(float(columns[0] + columns[-1]) / 2)
+        heights.append(float(rows[-1] - rows[0] + 1))
+    if len(tops) < 3:
+        return 0.0, 0.0
+    size = max(float(np.median(heights)), 1.0)
+    vertical = max(float(np.std(tops)), float(np.std(bottoms))) / size
+    return vertical, float(np.std(middles)) / size
 
 
 def _reject_outlier_views(masks, names, warnings, minimum_views=6):
@@ -260,6 +290,12 @@ def prepare_masks(image_paths, background_path=None, config=None, progress=None,
                 0.3 * (index + 1) / max(len(image_paths), 1))
     if config.drop_outlier_views:
         masks = _reject_outlier_views(masks, [item["name"] for item in qualities], warnings)
+    vertical, sideways = series_wobble(masks)
+    if max(vertical, sideways) > 0.03:
+        warnings.append("the object does not sit still in the photos ({:.0f} % of its height "
+                        "up and down, {:.0f} % sideways) - keep the phone in one place and "
+                        "turn the object without pushing it"
+                        .format(100 * vertical, 100 * sideways))
     if debug_directory:
         _write_debug_report(debug_directory, method, qualities, warnings)
     return PreparedPhotos(masks, size, warnings, images=images, method=method,
@@ -498,6 +534,22 @@ def _check_volume_usage(grid):
     if filled > 0.5:
         warnings.append("more than half of the search volume is filled - the silhouettes are "
                         "probably too big or the camera distance is wrong")
+    elif grid.count > 0:
+        # the resolution is spread over the whole volume, so an object that uses little of
+        # it is carved from few voxels and comes out blocky
+        spans, size = [], []
+        for axis in range(3):
+            others = tuple(index for index in range(3) if index != axis)
+            used = np.flatnonzero(occupancy.any(axis=others))
+            voxels = used[-1] - used[0] + 1
+            spans.append(voxels / occupancy.shape[axis])
+            size.append(voxels * grid.spacing[axis])
+        share = max(spans)
+        if share < 0.45:
+            warnings.append("the model uses only {:.0f} % of the search volume (it measures "
+                            "{:.0f} x {:.0f} x {:.0f} mm) - entering the real size of the "
+                            "object makes the model much finer"
+                            .format(100 * share, *size))
     return warnings
 
 

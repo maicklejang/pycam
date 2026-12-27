@@ -101,7 +101,7 @@ The most important options:
 | `--target-z` | the height that the camera is aimed at (default: measured, see below) |
 | `--method` | how the object is separated from the background (`background`, `chroma`, `threshold`) |
 | `--object-size` | scale the result until its largest horizontal extent matches a measured value |
-| `--max-missing-views` | tolerate a few photos in which the object was not detected properly |
+| `--max-missing-views` | how many photos may disagree about a point ("auto" by default: one in eight, at most three; `0` for a strict intersection) |
 | `--texture` / `--no-texture` | paint the photos onto the model (see [below](#colors-and-uv-mapping)) |
 | `--debug-directory` | write the detected silhouettes as images - the first thing to look at when a result is wrong |
 
@@ -199,6 +199,20 @@ The growth needs the faint part to be visible at all.  A white object on white p
 from it by a few levels, which is less than the noise of the camera - there a background of
 another color is the only remedy, and the reference photo is what makes the growth work in
 the first place.
+
+A strict intersection needs every photo to be right.  Photos taken by hand are not: the
+object is nudged while it is turned, the phone is held a little higher than before, one
+silhouette catches a shadow.  Since the carving intersects all of them, a single wrong photo
+out of twenty-four cuts into the object everywhere it disagrees, and what is left is a small
+lopsided remnant.  Measured on a rendered glue stick of 20 x 20 x 80 mm, photographed by a
+shaky hand: 14 x 19 x 38 mm with a strict intersection and 20 x 22 x 63 mm with the
+tolerance that `--max-missing-views auto` picks (one photo in eight, at most three).  On
+clean photos the same tolerance costs about half a millimetre.
+
+The reconstruction also measures how much the object jumps around between the photos.  On a
+turntable the camera does not move, so the top and the bottom of the object stay at the same
+height in every photo; when they do not, the object was pushed or the phone was moved, and
+no tolerance makes up for that.
 
 A flat object needs a low camera.  The thickness of an object can only be seen from the
 side: with the phone 7 degrees above a 35 mm thick object the model comes out as 38 mm,

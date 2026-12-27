@@ -35,9 +35,11 @@ if np is not None:
     from pycam.Photogrammetry.camera import (Camera, CameraIntrinsics, turntable_angles,
                                              turntable_cameras)
     from pycam.Photogrammetry.carving import (carve, carve_refined,
-                                              judge_outside_per_view, mask_touches_border)
+                                              judge_outside_per_view, mask_touches_border,
+                                              vote_tolerance)
     from pycam.Photogrammetry.images import available_backends, save_image
     from pycam.Photogrammetry.mesh import Mesh
+    from pycam.Photogrammetry import pipeline
     from pycam.Photogrammetry.pipeline import (ReconstructionConfig, prepare_masks,
                                                reconstruct, reconstruct_from_masks)
     from pycam.Photogrammetry import preview, synthetic
@@ -900,6 +902,85 @@ class TestDifficultPhotos(pycam.Test.PycamTestCase):
         object_area[80:200, 70:150] = True
         self.assertGreater((mask & object_area).sum() / object_area.sum(), 0.95)
         self.assertLess((mask & shadow).sum() / shadow.sum(), 0.1)
+
+    def _glue_stick_views(self, count=24):
+        radius, height = 10.0, 80.0
+
+        def contains(points):
+            return ((points[:, 0] ** 2 + points[:, 1] ** 2 < radius ** 2)
+                    & (points[:, 2] > 0) & (points[:, 2] < height))
+
+        points = synthetic.sample_solid(contains, (-radius, -radius, 0.0),
+                                        (radius, radius, height), resolution=80)
+        intrinsics = CameraIntrinsics.from_fov(480, 640, 60.0)
+        cameras = turntable_cameras(intrinsics,
+                                    np.linspace(0.0, 360.0, count, endpoint=False),
+                                    280.0, 160.0, target_z=40.0)
+        return cameras, synthetic.render_masks(cameras, points)
+
+    @staticmethod
+    def _shifted(mask, dx, dy):
+        out = np.zeros_like(mask)
+        rows, columns = np.nonzero(mask)
+        rows, columns = rows + dy, columns + dx
+        keep = ((rows >= 0) & (rows < mask.shape[0])
+                & (columns >= 0) & (columns < mask.shape[1]))
+        out[rows[keep], columns[keep]] = True
+        return out
+
+    def test_a_few_nudged_photos_no_longer_eat_the_model(self):
+        """ a strict intersection loses against a single wrong photo """
+        cameras, masks = self._glue_stick_views()
+        nudged = list(masks)
+        for index, (dx, dy) in zip((3, 11, 18), ((14, 0), (-11, 4), (9, -6))):
+            nudged[index] = self._shifted(masks[index], dx, dy)
+
+        def scan(tolerance):
+            result = reconstruct_from_masks(
+                cameras, nudged, (-30.0, -30.0, 0.0), (30.0, 30.0, 100.0),
+                config=ReconstructionConfig(resolution=80, max_missing_views=tolerance))
+            return result.mesh.size
+
+        strict = scan(0)
+        forgiving = scan("auto")
+        self.assertLess(strict[0], 18.0, "the scene is not hard enough for this test")
+        self.assertGreater(forgiving[0], 20.0, "the nudged photos still eat the object")
+        self.assertLess(forgiving[0], 26.0, "the model grew beyond the object")
+
+    def test_the_tolerance_follows_the_number_of_photos(self):
+        self.assertEqual(vote_tolerance(24), 3)
+        self.assertEqual(vote_tolerance(16), 2)
+        self.assertEqual(vote_tolerance(8), 1)
+        self.assertEqual(vote_tolerance(6), 0)
+        # a number that is given stays as it is, but never removes every photo
+        self.assertEqual(vote_tolerance(24, 5), 5)
+        self.assertEqual(vote_tolerance(4, 9), 3)
+
+    def test_a_tolerance_hardly_changes_a_clean_series(self):
+        cameras, masks = self._glue_stick_views()
+
+        def scan(tolerance):
+            result = reconstruct_from_masks(
+                cameras, masks, (-30.0, -30.0, 0.0), (30.0, 30.0, 100.0),
+                config=ReconstructionConfig(resolution=80, max_missing_views=tolerance))
+            return result.mesh.size
+
+        strict = scan(0)
+        forgiving = scan("auto")
+        for before, after in zip(strict, forgiving):
+            self.assertLess(abs(after - before), 1.5)
+
+    def test_an_object_that_moves_between_the_photos_is_reported(self):
+        _cameras, masks = self._glue_stick_views()
+        still = pipeline.series_wobble(masks)
+        self.assertLess(max(still), 0.02)
+        generator = np.random.default_rng(7)
+        moved = [self._shifted(mask, int(round(a)), int(round(b)))
+                 for mask, a, b in zip(masks, generator.normal(0, 4, len(masks)),
+                                       generator.normal(0, 18, len(masks)))]
+        vertical, sideways = pipeline.series_wobble(moved)
+        self.assertGreater(vertical, 0.05)
+        self.assertGreater(vertical, sideways)
 
     def test_an_object_of_two_very_different_parts_is_found_whole(self):
         """ a white bottle with a loud label: one threshold only keeps the label """
