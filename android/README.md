@@ -39,6 +39,12 @@ with the texture switched on - `model.obj`, `model.mtl` and `model.png`.
 No permission is needed for that directory - connect the phone to a computer or use a file
 manager to fetch the STL file.
 
+The reference photo is worth the ten seconds it costs.  Without it the object is told from
+the background by color alone, and a white bottle on white paper is then recognized only
+where its label is.  With it, the faint parts of the object are found as well: the model of
+a rendered white bottle grew from 48 mm to 107 mm (its true height is 100 mm) when the
+reference photo was there.
+
 The result screen offers the places that the model can be written to: the folder of the
 scan, the folder of all scans and the Downloads folder of the phone.  A shared folder is
 only offered when a file can really be created in it - from Android 11 on an application

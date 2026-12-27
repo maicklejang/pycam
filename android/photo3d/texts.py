@@ -98,6 +98,8 @@ TEXTS = {
         "카메라를 쓸 수 없습니다:\n{}\n\n휴대폰 설정에서 이 앱의 카메라 권한을 "
         "확인하세요. 시작 화면의 '카메라 없이 체험하기'는 언제든 됩니다.",
     # what the live preview says about the recognized outline
+    "the reference photo does not fit these photos - take it again":
+        "기준 사진이 지금 사진과 맞지 않습니다 - 다시 찍으세요",
     "no object was found - use a background with more contrast":
         "물체를 찾지 못했습니다 - 배경과 대비가 큰 곳에 놓으세요",
     "almost the whole photo is marked - the background is not uniform":

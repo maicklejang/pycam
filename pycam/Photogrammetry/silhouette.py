@@ -57,12 +57,15 @@ class SilhouetteConfig:
     def __init__(self, method="auto", threshold=None, open_radius=2, close_radius=3,
                  fill_holes=True, keep_largest=True, min_area_fraction=0.0005,
                  border_width=8, invert=False, shadow_tolerance=0.18, shadow_limit=0.4,
-                 match_exposure=True,
+                 grow_faint_parts=True, growth_limit=4.0, match_exposure=True,
                  denoise_radius=1, prefer_center=True, refine_edges="auto"):
         """ @param shadow_tolerance: how much a shadow may change the color of the background
             (0 disables the shadow removal)
         @param shadow_limit: the share of the silhouette that the shadow removal may take
             away - beyond it the "shadow" is a dark object and is kept
+        @param grow_faint_parts: grow the silhouette from the clearly recognized parts of
+            the object into the parts that barely differ from the background
+        @param growth_limit: how many times bigger that growth may make the silhouette
         @param match_exposure: compensate the exposure difference between a photo and the
             reference photo of the empty turntable
         @param denoise_radius: size of the averaging window that hides the sensor noise
@@ -86,6 +89,8 @@ class SilhouetteConfig:
         self.invert = bool(invert)
         self.shadow_tolerance = float(shadow_tolerance)
         self.shadow_limit = float(shadow_limit)
+        self.grow_faint_parts = bool(grow_faint_parts)
+        self.growth_limit = float(growth_limit)
         self.match_exposure = bool(match_exposure)
         self.denoise_radius = int(denoise_radius)
         self.prefer_center = bool(prefer_center)
@@ -98,6 +103,8 @@ class SilhouetteConfig:
                 "min_area_fraction": self.min_area_fraction, "border_width": self.border_width,
                 "invert": self.invert, "shadow_tolerance": self.shadow_tolerance,
                 "shadow_limit": self.shadow_limit,
+                "grow_faint_parts": self.grow_faint_parts,
+                "growth_limit": self.growth_limit,
                 "match_exposure": self.match_exposure, "denoise_radius": self.denoise_radius,
                 "prefer_center": self.prefer_center, "refine_edges": self.refine_edges}
 
@@ -460,6 +467,46 @@ def color_distance(image, reference, brightness_weight=0.35):
     return chroma + brightness_weight * brightness
 
 
+def grow_into_faint_parts(distance, strong, border_width=8, floor=4.0, limit=4.0,
+                          forbidden=None):
+    """ add the parts of the object that differ from the background only a little
+
+    One threshold cannot hold an object together whose parts differ from the background
+    very differently: a white bottle with a loud orange label gives a huge difference on
+    the label and almost none on its white body, and a threshold that fits the label drops
+    everything else.  The object is therefore grown from the clearly recognized parts into
+    everything that is still above the noise of the background and hangs together with
+    them.  A growth that runs away (into a patterned background, for instance) is dropped.
+
+    @param distance: the per pixel difference to the background
+    @param strong: the pixels that are clearly not background
+    @param limit: how many times bigger the grown region may become
+    @param forbidden: pixels the growth may not reach into (the shadow of the object)
+    """
+    if not strong.any() or strong.all():
+        return strong
+    # whatever the background itself shows is noise, not evidence
+    noise = float(np.percentile(border_pixels(distance, border_width), 99.0))
+    weak = distance > max(noise * 1.3, float(floor))
+    if forbidden is not None:
+        # a shadow differs from the background as well - and it is not the object
+        weak &= ~forbidden
+    weak |= strong
+    labels, count = label_components(weak)
+    if count <= 0:
+        return strong
+    keep = np.zeros(count + 1, dtype=bool)
+    keep[labels[strong]] = True
+    keep[0] = False
+    grown = keep[labels]
+    if grown.sum() > limit * strong.sum():
+        return strong
+    # the outline of an object is blurred, so the faint evidence reaches a pixel or two
+    # beyond it.  Pulling the grown region back removes that halo; the parts that were
+    # recognized clearly keep their own outline.
+    return erode(grown, 2) | strong
+
+
 def _threshold_for(distance, threshold, floor=10.0):
     if threshold is not None:
         return float(threshold)
@@ -478,6 +525,9 @@ def _mask_from_background(image, background, config):
     mask = distance > _threshold_for(distance, config.threshold, 10.0)
     shadow = (shadow_pixels(image, background, config.shadow_tolerance)
               if image.ndim == 3 else None)
+    if config.grow_faint_parts and (config.threshold is None):
+        mask = grow_into_faint_parts(distance, mask, config.border_width, floor=5.0,
+                                     limit=config.growth_limit, forbidden=shadow)
     return mask, shadow
 
 
@@ -487,6 +537,9 @@ def _mask_from_chroma(image, config):
     mask = distance > _threshold_for(distance, config.threshold, 8.0)
     shadow = (shadow_pixels(image, reference, config.shadow_tolerance)
               if np.asarray(image).ndim == 3 else None)
+    if config.grow_faint_parts and (config.threshold is None):
+        mask = grow_into_faint_parts(distance, mask, config.border_width, floor=4.0,
+                                     limit=config.growth_limit, forbidden=shadow)
     return mask, shadow
 
 

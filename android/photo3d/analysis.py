@@ -48,6 +48,8 @@ def analyze_outline(image, background=None, max_size=480, quick=False):
     mask = extract_mask(small, background=reference, config=config)
     quality = mask_quality(mask)
     quality["score"] = score_mask(mask)
+    # a reference photo that does not fit the photos is silently useless otherwise
+    quality["reference_lost"] = (background is not None) and (reference is None)
     return small, mask, quality
 
 
@@ -89,6 +91,8 @@ def describe_outline(quality):
     @returns: a tuple of the message and whether the outline can be used
     """
     area = float(quality.get("area_fraction", 0.0))
+    if quality.get("reference_lost"):
+        return _("the reference photo does not fit these photos - take it again"), False
     if area <= 0.005:
         return _("no object was found - use a background with more contrast"), False
     if area > 0.6:

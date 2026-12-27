@@ -47,6 +47,7 @@ if np is not None:
                                                  choose_method, extract_mask, fill_holes,
                                                  keep_largest_component, otsu_threshold,
                                                  score_mask, select_object_component,
+                                                 grow_into_faint_parts,
                                                  shadow_pixels)
     from pycam.Photogrammetry.surfacenets import close_pinches, extract_surface
     from pycam.Photogrammetry.texturing import (TextureConfig, bake_texture, cylindrical_uv,
@@ -899,6 +900,97 @@ class TestDifficultPhotos(pycam.Test.PycamTestCase):
         object_area[80:200, 70:150] = True
         self.assertGreater((mask & object_area).sum() / object_area.sum(), 0.95)
         self.assertLess((mask & shadow).sum() / shadow.sum(), 0.1)
+
+    def test_an_object_of_two_very_different_parts_is_found_whole(self):
+        """ a white bottle with a loud label: one threshold only keeps the label """
+        rng = np.random.default_rng(12)
+        height, width = 440, 330
+        scene = np.zeros((height, width, 3), dtype=np.float32)
+        scene[:] = (38, 34, 32)                      # a dark cluttered desk
+        scene[20:60, 30:150] = (96, 70, 48)
+        scene[60:95, 160:300] = (58, 72, 96)
+        scene[118:] = (228, 226, 222)                # a sheet of white paper
+        photo = scene.copy()
+        photo[70:330, 110:220] = (242, 240, 235)     # the white body of the bottle
+        photo[150:300, 110:180] = (244, 124, 38)     # a loud orange label
+        photo[150:300, 180:220] = (236, 214, 70)     # and a yellow one
+        truth = np.zeros((height, width), dtype=bool)
+        truth[70:330, 110:220] = True
+        reference = np.clip(scene + rng.normal(0, 2.5, scene.shape), 0, 255).astype(np.uint8)
+        photo = np.clip(photo + rng.normal(0, 2.5, photo.shape), 0, 255).astype(np.uint8)
+
+        def found(grow):
+            mask = extract_mask(photo, background=reference,
+                                config=SilhouetteConfig(method="background",
+                                                        refine_edges=False,
+                                                        grow_faint_parts=grow))
+            return ((mask & truth).sum() / truth.sum(),
+                    (mask & ~truth).sum() / (~truth).sum())
+
+        before, _leaked = found(False)
+        after, leaked = found(True)
+        self.assertLess(before, 0.7, "the scene is not hard enough for this test")
+        self.assertGreater(after, 0.95, "the quiet parts of the object were not found")
+        self.assertLess(leaked, 0.05, "the growth ran into the background")
+
+    def test_a_scan_of_a_white_bottle_with_a_loud_label_keeps_its_height(self):
+        """ the whole way: photos of a white bottle whose label is far easier to see """
+        height, radius = 100.0, 30.0
+        paper = (224, 222, 218)
+
+        def paint(points):
+            colors = np.full(points.shape, (246, 244, 240), dtype=float)
+            colors[(points[:, 2] > 30.0) & (points[:, 2] < 75.0)] = (244, 124, 38)
+            return colors
+
+        def contains(points):
+            return ((points[:, 0] ** 2 + points[:, 1] ** 2 < radius ** 2)
+                    & (points[:, 2] > 0) & (points[:, 2] < height))
+
+        points = synthetic.sample_solid(contains, (-radius, -radius, 0.0),
+                                        (radius, radius, height), resolution=90)
+        intrinsics = CameraIntrinsics.from_fov(360, 480, 50.0)
+        cameras = turntable_cameras(intrinsics, np.linspace(0.0, 360.0, 12, endpoint=False),
+                                    350.0, 200.0, target_z=height / 2)
+        photos, _truth = synthetic.render_solid_photos(cameras, points, color_function=paint,
+                                                       background_color=paper, noise=2.0)
+        empty = np.full_like(photos[0], paper)
+        empty = np.clip(empty.astype(float)
+                        + np.random.default_rng(5).normal(0, 2.0, empty.shape),
+                        0, 255).astype(np.uint8)
+
+        def scan(grow):
+            shape = SilhouetteConfig(method="background", refine_edges=False,
+                                     grow_faint_parts=grow)
+            masks = [extract_mask(photo, background=empty, config=shape)
+                     for photo in photos]
+            result = reconstruct_from_masks(cameras, masks, (-45.0, -45.0, 0.0),
+                                            (45.0, 45.0, 130.0),
+                                            config=ReconstructionConfig(resolution=80))
+            return result.mesh.size
+
+        before = scan(False)
+        after = scan(True)
+        # only the label is easy to see, and a model of the label alone is far too short
+        self.assertLess(before[2], 70.0, "the scene is not hard enough for this test")
+        self.assertGreater(after[2], 90.0, "the white body of the bottle was lost")
+        self.assertLess(after[2], 115.0, "the model grew beyond the object")
+
+    def test_the_growth_stops_at_the_noise_of_the_background(self):
+        distance = np.zeros((60, 60), dtype=np.float32)
+        distance[20:40, 20:40] = 90.0          # the object
+        distance += np.random.default_rng(3).uniform(0, 2.0, distance.shape)
+        strong = distance > 40.0
+        grown = grow_into_faint_parts(distance, strong)
+        self.assertEqual(grown.sum(), strong.sum())
+
+    def test_a_growth_that_runs_away_is_dropped(self):
+        distance = np.full((60, 60), 30.0, dtype=np.float32)
+        distance[25:35, 25:35] = 200.0
+        strong = distance > 100.0
+        grown = grow_into_faint_parts(distance, strong, limit=4.0)
+        # the whole picture would be swallowed, so the clear part is kept instead
+        self.assertEqual(grown.sum(), strong.sum())
 
     def test_a_bright_corner_does_not_win_against_the_object(self):
         photo, expected = self._scene()

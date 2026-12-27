@@ -185,6 +185,21 @@ given across the width of a picture, so a picture that is turned by a quarter ne
 converted angle.  A 50 degree lens on a 640 x 480 sensor sees 38.6 degrees across the
 turned picture; using 50 anyway shrank a 60 x 60 x 90 mm object to 39 x 39 x 17 mm.
 
+An object whose parts differ from the background very differently needs more than one
+threshold.  A white bottle with a loud orange label is the usual case: the label stands out
+by 170 levels, the white body by 20, and a threshold that fits the label drops the body, the
+cap and the lid.  The silhouette is therefore grown from the clearly recognized parts into
+everything that still rises above the noise of the background and hangs together with them;
+a growth that would swallow the picture, and anything that looks like the shadow of the
+object, are left out.  Measured on a rendered scan of such a bottle: the silhouette went
+from 1.6 % to 4.0 % of each photo and the model from 63 x 63 x 48 mm to 63 x 63 x 107 mm,
+where the object is 60 x 60 x 100 mm.
+
+The growth needs the faint part to be visible at all.  A white object on white paper differs
+from it by a few levels, which is less than the noise of the camera - there a background of
+another color is the only remedy, and the reference photo is what makes the growth work in
+the first place.
+
 A flat object needs a low camera.  The thickness of an object can only be seen from the
 side: with the phone 7 degrees above a 35 mm thick object the model comes out as 38 mm,
 at 28 degrees it is already 55 mm.  Stand the phone at about the height of the object.

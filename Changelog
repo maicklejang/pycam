@@ -30,6 +30,9 @@ Version 0.7.0 - 2017-12-??
    no longer complains about a setup that the user cannot change
  * Android application: the shared folders of the phone are only offered when a file can
    really be created in them, and the finished model is handed to Android otherwise
+ * pycam-photo3d: an object whose parts differ from the background very differently (a white
+   bottle with a loud label) is recognized whole instead of only where it stands out
+ * Android application: the live check says when the reference photo does not fit the photos
  * pycam-photo3d: the drawing data of a model is prepared once instead of for every
    picture, which makes a view of a large model about twenty times faster
  * new Android application ("android/"): the same scanner running on a phone
