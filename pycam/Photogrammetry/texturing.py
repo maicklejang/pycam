@@ -41,7 +41,8 @@ class TextureConfig:
     """ the parameters of the texture generation """
 
     def __init__(self, size=1024, views=3, sharpness=3.0, padding=8, minimum_angle=20.0,
-                 mask_margin=2, background=(200, 200, 200), name=None):
+                 mask_margin=2, background=(200, 200, 200), name=None,
+                 balance_exposure=True):
         """ @param size: edge length of the square texture in pixels
         @param views: how many photos are mixed for one point of the surface
         @param sharpness: how strongly the photo with the best view is preferred
@@ -53,6 +54,8 @@ class TextureConfig:
             photo (the outline of an object usually carries a halo of background)
         @param background: the color of the parts that no photo has seen
         @param name: the file name of the texture (default: the name of the model)
+        @param balance_exposure: even out the brightness differences between the photos
+            before they are mixed (otherwise they show up as patches on the model)
         """
         self.size = max(int(size), 16)
         self.views = max(int(views), 1)
@@ -62,6 +65,7 @@ class TextureConfig:
         self.mask_margin = max(int(mask_margin), 0)
         self.background = tuple(int(value) for value in background)
         self.name = None if name is None else str(name)
+        self.balance_exposure = bool(balance_exposure)
 
     def as_dict(self):
         return dict(vars(self))
@@ -71,20 +75,87 @@ class TextureConfig:
         return cls(**{key: value for key, value in (data or {}).items()})
 
 
-def cylindrical_uv(mesh, axis_fraction=0.04):
-    """ wrap a cylinder around the Z axis and return a copy of the mesh with UV coordinates
+# the empty border between two areas of the texture
+ISLAND_GAP = 0.02
 
-    The horizontal coordinate follows the rotation of the turntable, the vertical one the
-    height of the object.  Two details decide whether the texture looks right or falls apart:
+
+def _triangle_areas(vertices, faces):
+    corners = vertices[faces]
+    return np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0],
+                                   corners[:, 2] - corners[:, 0]), axis=1) / 2.0
+
+
+def _island_layout(body_area, cap_areas, gap=ISLAND_GAP):
+    """ divide the texture between the side wall and the two lids
+
+    Every part of the surface should get about the same number of pixels, so the areas are
+    sized by the surface they carry: the side wall takes a band over the full width of the
+    texture, each lid a square above it.  The common scale is the biggest one that still
+    fits.
+
+    @returns: a tuple of the height of the band and one (left, bottom, size) per lid
+    """
+    body_area = max(float(body_area), 0.0)
+    cap_areas = [max(float(area), 0.0) for area in cap_areas]
+    usable = 1.0 - gap
+
+    def layout(density):
+        height = density * body_area
+        sizes = [float(np.sqrt(density * area)) for area in cap_areas]
+        return height, sizes
+
+    def fits(density):
+        height, sizes = layout(density)
+        wide = sum(size + gap for size in sizes if size > 0)
+        return (height + (gap + max(sizes) if max(sizes, default=0.0) > 0 else 0.0) <= usable
+                and wide <= usable)
+
+    low, high = 0.0, 4.0
+    for _ in range(50):
+        middle = 0.5 * (low + high)
+        if fits(middle):
+            low = middle
+        else:
+            high = middle
+    height, sizes = layout(low)
+    rectangles = []
+    left = gap
+    for size in sizes:
+        rectangles.append((left, height + gap, size))
+        left += size + gap
+    return height, rectangles
+
+
+def _planar_cap_uv(points, rectangle, mirror=False):
+    """ project the lid of the object straight down onto its area of the texture """
+    left, bottom, size = rectangle
+    extent = float(np.abs(points[:, :2]).max()) if len(points) else 0.0
+    scale = (0.5 * size) / max(extent, 1e-9)
+    horizontal = left + 0.5 * size + points[:, 0] * scale
+    vertical = bottom + 0.5 * size + points[:, 1] * (-scale if mirror else scale)
+    return horizontal, vertical
+
+
+def cylindrical_uv(mesh, axis_fraction=0.04, cap_angle=40.0):
+    """ unwrap the model and return a copy that carries texture coordinates
+
+    The side wall is wrapped around the rotation axis of the turntable: the horizontal
+    coordinate of the texture follows the rotation, the vertical one the height.  Three
+    details decide whether the texture looks right or falls apart:
 
       * the seam at the back of the object, where the texture coordinate jumps from 1 back
         to 0 - the vertices there have to exist twice, once for each side,
-      * the vertices on the rotation axis itself (the top of the object), whose angle is
-        undefined and is taken from their neighbors instead.
+      * the vertices on the rotation axis itself, whose angle is undefined and is taken
+        from their neighbors instead,
+      * the lids.  A cylinder around the axis smears everything that faces up or down into
+        long streaks, so those triangles are projected straight down onto their own area of
+        the texture instead.  That is where the detail of the top of an object ends up.
 
     @param axis_fraction: vertices closer to the axis than this fraction of the radius are
         treated as lying on it
-    @returns: a new Mesh with the same shape, additional vertices along the seam and UVs
+    @param cap_angle: triangles whose surface points up or down within this angle belong to
+        a lid (0 keeps everything on the cylinder)
+    @returns: a new Mesh with the same shape, additional vertices along the seams and UVs
     """
     from pycam.Photogrammetry.mesh import Mesh
     vertices = mesh.vertices
@@ -112,11 +183,31 @@ def cylindrical_uv(mesh, axis_fraction=0.04):
         # a triangle whose corners all sit on the axis has no angle at all - any value will do
         replacement = np.where(available > 0, total / np.maximum(available, 1), 0.0)
         corner_u = np.where(corner_on_axis, replacement[:, None], corner_u)
-    corner_v = vertical[faces]
+    limit = float(np.cos(np.radians(max(min(cap_angle, 89.0), 0.0))))
+    caps = []
+    if cap_angle > 0:
+        upwards = mesh.face_normals()[:, 2]
+        caps = [upwards >= limit, upwards <= -limit]
+    areas = _triangle_areas(vertices, faces)
+    on_cap = np.zeros(len(faces), dtype=bool)
+    for selected in caps:
+        on_cap |= selected
+    body_height, rectangles = _island_layout(areas[~on_cap].sum(),
+                                             [areas[selected].sum() for selected in caps])
+    corner_v = vertical[faces] * body_height
+    for index, selected in enumerate(caps):
+        if not selected.any():
+            continue
+        corners = vertices[faces[selected]].reshape(-1, 3)
+        cap_u, cap_v = _planar_cap_uv(corners, rectangles[index], mirror=bool(index))
+        shape = (int(selected.sum()), 3)
+        corner_u[selected] = cap_u.reshape(shape)
+        corner_v[selected] = cap_v.reshape(shape)
     # every combination of an original vertex and a texture coordinate becomes one vertex
-    quantized = np.round(corner_u * 100000.0).astype(np.int64)
-    keys = faces.astype(np.int64) * 1000003 + quantized
-    unique, inverse = np.unique(keys.reshape(-1), return_inverse=True)
+    keys = np.stack((faces.reshape(-1).astype(np.int64),
+                     np.round(corner_u.reshape(-1) * 100000.0).astype(np.int64),
+                     np.round(corner_v.reshape(-1) * 100000.0).astype(np.int64)), axis=1)
+    unique, inverse = np.unique(keys, axis=0, return_inverse=True)
     new_faces = inverse.reshape(faces.shape)
     sources = faces.reshape(-1)
     new_vertices = np.zeros((len(unique), 3), dtype=float)
@@ -127,6 +218,24 @@ def cylindrical_uv(mesh, axis_fraction=0.04):
     # the triangles at the seam keep a coordinate beyond 1.0: a texture repeats horizontally,
     # so they continue on the left edge - exactly what a cylinder needs
     return Mesh(new_vertices, new_faces, uv=new_uv)
+
+
+def exposure_gains(images, border_width=8, limit=1.6):
+    """ return a factor per photo that makes the background of all of them equally bright
+
+    A camera keeps adjusting its exposure and its white balance a little from photo to
+    photo.  Mixed into one texture those differences become visible patches.  The border
+    of the photos shows the same background in all of them, so comparing it reveals the
+    drift of the camera without saying anything about the object itself.
+    """
+    from pycam.Photogrammetry.silhouette import border_pixels
+    medians = np.array([np.median(border_pixels(image, border_width).astype(np.float32),
+                                  axis=0) for image in images])
+    if medians.size == 0:
+        return np.ones((0, 3), dtype=float)
+    target = np.median(medians, axis=0)
+    gains = np.where(medians > 1.0, target / np.maximum(medians, 1e-6), 1.0)
+    return np.clip(gains, 1.0 / limit, limit)
 
 
 def _chunks(count, size):
@@ -327,6 +436,8 @@ def bake_texture(mesh, cameras, images, masks=None, grid=None, config=None, prog
     flat_faces = face_index[used]
     flat_positions = positions[used].astype(np.float64)
     texel_rows, texel_columns = np.nonzero(used)
+    gains = (exposure_gains(images) if config.balance_exposure
+             else np.ones((len(images), 3), dtype=float))
     for index, (camera, image) in enumerate(zip(cameras, images)):
         if progress is not None:
             progress("painting photo {}/{}".format(index + 1, len(images)),
@@ -350,7 +461,7 @@ def bake_texture(mesh, cameras, images, masks=None, grid=None, config=None, prog
             valid &= mask[rows, columns]
         if not valid.any():
             continue
-        colors = _sample_bilinear(image, pixels[valid])
+        colors = _sample_bilinear(image, pixels[valid]) * gains[index]
         selected = np.nonzero(candidates)[0][valid]
         share = texel_weight[selected].astype(np.float32)
         target_rows = texel_rows[selected]

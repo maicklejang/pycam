@@ -59,6 +59,48 @@ def smooth_field(field, iterations=1):
     return result
 
 
+def close_pinches(field, iso=0.5, passes=4):
+    """ remove the places where the volume touches itself along an edge only
+
+    This extraction places one vertex into every cell.  Where two parts of the volume meet
+    diagonally - two opposite cells of a 2x2 block are inside, the other two outside - the
+    surface pinches there: the edge between them belongs to four triangles instead of two,
+    and the model is not closed any more.  Filling one cell of such a block costs at most
+    one voxel and keeps the surface intact.
+
+    @returns: a tuple of the corrected field and the number of filled cells
+    """
+    field = np.array(field, dtype=np.float32, copy=True)
+    inside = field > iso
+    if not inside.any():
+        return field, 0
+    highest = float(field.max())
+    value = iso + 0.5 * (highest - iso) if highest > iso else iso + 1e-3
+    filled = 0
+    for _ in range(max(int(passes), 1)):
+        changed = False
+        for first, second in ((0, 1), (0, 2), (1, 2)):
+            view = np.moveaxis(inside, (first, second), (0, 1))
+            low_low, high_high = view[:-1, :-1], view[1:, 1:]
+            low_high, high_low = view[:-1, 1:], view[1:, :-1]
+            # the two diagonals of every 2x2 block, seen from the remaining axis
+            crossing = ((low_low & high_high) & ~(low_high | high_low))
+            opposite = ((low_high & high_low) & ~(low_low | high_high))
+            if not (crossing.any() or opposite.any()):
+                continue
+            # closing one of the two free cells is enough to separate the two sheets
+            view[:-1, 1:] |= crossing
+            view[:-1, :-1] |= opposite
+            changed = True
+        if not changed:
+            break
+    added = inside & ~(field > iso)
+    filled = int(added.sum())
+    if filled:
+        field[added] = value
+    return field, filled
+
+
 def extract_surface(field, iso=0.5, origin=(0.0, 0.0, 0.0), spacing=1.0):
     """ extract the iso surface of a volume as a triangle mesh
 

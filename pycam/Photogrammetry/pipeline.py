@@ -33,7 +33,7 @@ from pycam.Photogrammetry.images import load_image, resize_to_max, save_image
 from pycam.Photogrammetry.session import load_session
 from pycam.Photogrammetry.silhouette import (choose_method, erode, extract_mask, mask_quality,
                                              score_mask, SilhouetteConfig)
-from pycam.Photogrammetry.surfacenets import extract_surface, smooth_field
+from pycam.Photogrammetry.surfacenets import close_pinches, extract_surface, smooth_field
 from pycam.Photogrammetry.texturing import TextureConfig, texture_mesh
 import pycam.Utils.log
 
@@ -445,6 +445,9 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
     # an empty margin around the volume keeps the resulting surface closed
     padded = grid.padded(2)
     field = smooth_field(padded.as_field(), config.field_smoothing)
+    field, pinches = close_pinches(field, iso=0.5)
+    if pinches:
+        log.debug("photogrammetry: closed %d pinch(es) of the carved volume", pinches)
     mesh = extract_surface(field, iso=0.5, origin=padded.origin + 0.5 * padded.spacing,
                            spacing=padded.spacing)
     if mesh.is_empty:

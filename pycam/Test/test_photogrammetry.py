@@ -47,9 +47,9 @@ if np is not None:
                                                  keep_largest_component, otsu_threshold,
                                                  score_mask, select_object_component,
                                                  shadow_pixels)
-    from pycam.Photogrammetry.surfacenets import extract_surface
+    from pycam.Photogrammetry.surfacenets import close_pinches, extract_surface
     from pycam.Photogrammetry.texturing import (TextureConfig, bake_texture, cylindrical_uv,
-                                                texture_mesh)
+                                                exposure_gains, texture_mesh)
 
 requires_numpy = unittest.skipIf(np is None, "numpy is not available")
 
@@ -600,6 +600,35 @@ class TestSession(pycam.Test.PycamTestCase):
 
 
 @requires_numpy
+class TestSurfaceRepair(pycam.Test.PycamTestCase):
+    """ the carved volume may touch itself - the surface has to stay closed anyway """
+
+    @staticmethod
+    def _touching_blocks():
+        field = np.zeros((6, 6, 6), dtype=np.float32)
+        # two blocks that share one edge and nothing else
+        field[1:3, 1:3, 1:4] = 1.0
+        field[3:5, 3:5, 1:4] = 1.0
+        return field
+
+    def test_a_pinched_volume_is_closed_again(self):
+        field = self._touching_blocks()
+        self.assertFalse(extract_surface(field, iso=0.5, spacing=1.0).is_watertight())
+        repaired, filled = close_pinches(field, iso=0.5)
+        self.assertGreater(filled, 0)
+        mesh = extract_surface(repaired, iso=0.5, spacing=1.0)
+        self.assertTrue(mesh.is_watertight())
+        self.assertGreater(mesh.volume, 0.0)
+
+    def test_an_untouched_volume_is_left_alone(self):
+        field = np.zeros((8, 8, 8), dtype=np.float32)
+        field[2:6, 2:6, 2:6] = 1.0
+        repaired, filled = close_pinches(field, iso=0.5)
+        self.assertEqual(filled, 0)
+        self.assertTrue(np.array_equal(repaired, field))
+
+
+@requires_numpy
 class TestPreview(pycam.Test.PycamTestCase):
 
     def test_rendering_a_mesh(self):
@@ -736,14 +765,44 @@ class TestTexturing(pycam.Test.PycamTestCase):
                                                                     center_model=False))
         return cameras, photos, masks, result
 
-    def test_the_uv_map_covers_the_whole_texture(self):
-        mesh = Mesh([(10.0, 0.0, 0.0), (0.0, 10.0, 5.0), (-10.0, 0.0, 10.0)], [(0, 1, 2)])
+    @staticmethod
+    def _uv_area(mapped, face=0):
+        """ the area that one triangle occupies in the texture """
+        uv = mapped.uv[mapped.faces[face]]
+        first, second = uv[1] - uv[0], uv[2] - uv[0]
+        return abs(float(first[0] * second[1] - first[1] * second[0])) / 2.0
+
+    def test_the_side_wall_is_wrapped_around_the_axis(self):
+        # an upright triangle: its surface points sideways, so it stays on the cylinder
+        mesh = Mesh([(10.0, 0.0, 0.0), (0.0, 10.0, 0.0), (5.0, 5.0, 10.0)], [(0, 1, 2)])
         mapped = cylindrical_uv(mesh)
         self.assertEqual(len(mapped.uv), len(mapped.vertices))
         self.assertTrue((mapped.uv[:, 1] >= 0).all() and (mapped.uv[:, 1] <= 1).all())
         # the height of a vertex decides its vertical texture coordinate
         lowest = np.argmin(mapped.vertices[:, 2])
         self.assertAlmostEqual(float(mapped.uv[lowest, 1]), 0.0)
+
+    def test_the_lid_is_not_smeared_across_the_texture(self):
+        # a triangle lying flat: every corner has the same height, so a cylinder alone
+        # would squeeze it into a line and it would receive no pixels at all
+        mesh = Mesh([(10.0, 0.0, 10.0), (-5.0, 9.0, 10.0), (-5.0, -9.0, 10.0)], [(0, 1, 2)])
+        self.assertAlmostEqual(self._uv_area(cylindrical_uv(mesh, cap_angle=0.0)), 0.0)
+        mapped = cylindrical_uv(mesh)
+        self.assertGreater(self._uv_area(mapped), 0.05)
+        self.assertTrue((mapped.uv >= 0).all() and (mapped.uv <= 1).all())
+
+    def test_every_part_of_the_surface_gets_a_similar_share(self):
+        _, _, _, result = self._scan(count=12)
+        mapped = cylindrical_uv(result.mesh)
+        corners = mapped.vertices[mapped.faces]
+        space = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0],
+                                        corners[:, 2] - corners[:, 0]), axis=1) / 2.0
+        usable = space > 1e-12
+        density = np.array([self._uv_area(mapped, index) for index in range(len(space))])
+        density[usable] /= space[usable]
+        share = density[usable] / np.median(density[usable])
+        # with the lid on the cylinder a tenth of the triangles used to get almost nothing
+        self.assertLess(float((share < 0.1).mean()), 0.01)
 
     def test_the_seam_does_not_stretch_across_the_texture(self):
         _, _, _, result = self._scan(count=12)
@@ -772,6 +831,34 @@ class TestTexturing(pycam.Test.PycamTestCase):
         self.assertGreater(int(side.sum()), 100)
         error = np.abs(sampled[side] - expected[side]).mean()
         self.assertLess(error, 12.0)
+
+    def test_the_photos_are_balanced_before_they_are_mixed(self):
+        cameras, photos, masks, result = self._scan(count=12)
+        # a camera that keeps readjusting its exposure between the photos
+        drifted = [np.clip(np.asarray(photo, dtype=float) * (1.0 + 0.12 * np.sin(index * 0.9)),
+                           0, 255).astype(np.uint8)
+                   for index, photo in enumerate(photos)]
+        gains = exposure_gains(drifted)
+        self.assertEqual(gains.shape, (len(drifted), 3))
+        # the measured factors undo the drift of the camera
+        corrected = [np.median(np.asarray(photo, dtype=float)[:4]) * gain[0]
+                     for photo, gain in zip(drifted, gains)]
+        self.assertLess(float(np.std(corrected) / np.mean(corrected)), 0.02)
+        errors = {}
+        for balance in (False, True):
+            mesh = texture_mesh(result.mesh, cameras, drifted, masks=masks, grid=result.grid,
+                                config=TextureConfig(size=192, balance_exposure=balance))
+            size = mesh.texture.shape[0]
+            columns = np.clip((np.mod(mesh.uv[:, 0], 1.0) * (size - 1)).round().astype(int),
+                              0, size - 1)
+            rows = np.clip((mesh.uv[:, 1] * (size - 1)).round().astype(int), 0, size - 1)
+            sampled = mesh.texture[rows, columns].astype(float)
+            expected = synthetic.cylinder_surface_color(mesh.vertices, self.HEIGHT)
+            side = np.hypot(mesh.vertices[:, 0], mesh.vertices[:, 1]) > 0.8 * self.RADIUS
+            side &= ((mesh.vertices[:, 2] > 10.0)
+                     & (mesh.vertices[:, 2] < self.HEIGHT - 10.0))
+            errors[balance] = float(np.abs(sampled[side] - expected[side]).mean())
+        self.assertLess(errors[True], errors[False] * 0.75)
 
     def test_a_texture_needs_texture_coordinates(self):
         _, photos, masks, result = self._scan(count=12)

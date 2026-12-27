@@ -121,21 +121,28 @@ Three files are written: `pawn.obj` with the model and its texture coordinates, 
 with the material and `pawn.png` with the texture itself.  They belong together - copy all
 three.  An STL file can only store the shape, so `--texture` has no effect for it.
 
-The texture coordinates are a cylinder around the rotation axis of the turntable: the
-horizontal axis of the texture follows the rotation, the vertical one the height of the
-object.  The seam at the back of the object is split properly, so no triangle is stretched
-across the whole texture.  For every point of the surface the photos that really see it are
-picked - those that look at it from the front and are not blocked by another part of the
-object - and their colors are mixed.  Parts that no photo has seen (the bottom, deep dents)
-are filled in from their surroundings.
+The side wall of the object is unwrapped as a cylinder around the rotation axis of the
+turntable: the horizontal axis of the texture follows the rotation, the vertical one the
+height.  The top and the bottom of the object would be smeared into long streaks by that,
+so everything that faces up or down gets its own square area of the texture instead,
+projected straight down.  The texture therefore shows three parts: the side wall as a wide
+band, the lid and the bottom as squares above it.  Their sizes follow the surface they
+carry, so every triangle receives about the same number of pixels.  The seams - the one at
+the back of the object and the ones around the lids - are split properly, so no triangle is
+stretched across the texture and the model stays closed.
+
+For every pixel of the texture the photos that really see that point are picked - those
+that look at it from the front and are not blocked by another part of the object - and
+their colors are mixed.  The brightness of the photos is evened out beforehand (a camera
+keeps readjusting its exposure, which would otherwise show up as patches on the model).
+Parts that no photo has seen (the bottom, deep dents) are filled in from their surroundings.
 
 | Option | Meaning |
 | --- | --- |
 | `--texture-size` | edge length of the texture in pixels (1024 by default) |
 | `--texture-views` | how many photos are mixed for one point of the surface |
 
-The lid of an object is stretched by the cylindrical mapping, which is the price for a
-texture without any cuts.  The shape itself is not affected by any of this.
+The shape of the model is not affected by any of this.
 
 
 ## When the model does not look like the object
@@ -176,7 +183,13 @@ If you know the size of the real object, `--object-size` fixes the scale afterwa
 
 The same reconstruction runs on a phone: the app photographs the object, builds the model and
 stores it next to the photos - as an STL file and, with the texture switched on, additionally
-as `model.obj`, `model.mtl` and `model.png`.  See [android/README.md](../android/README.md)
+as `model.obj`, `model.mtl` and `model.png`.
+
+The finished APK of the last build can be installed directly, without a GitHub account:
+
+```
+https://github.com/maicklejang/pycam/releases/download/android-latest/pycam-3d-scanner.apk
+```  See [android/README.md](../android/README.md)
 for the build instructions - the APK is built by the workflow "Build the Android app".
 
 The app can also be started on a desktop computer, which is the easiest way of looking at it:
@@ -232,9 +245,6 @@ model = result.mesh.to_pycam_model()
 * The bottom of the object (the side that stands on the turntable) is not visible and is closed
   with a flat face.
 * Transparent, mirroring and very dark objects are hard to separate from the background.
-* Where the carved volume touches itself along an edge only, the surface of the model is not
-  completely closed.  This is reported as a warning; a slightly different `--resolution`
-  usually avoids it.
 * The scale of the model depends on the values of `--distance` and `--height`.  If you did not
   measure them, use `--object-size` with a value that you measured on the real object.
 
