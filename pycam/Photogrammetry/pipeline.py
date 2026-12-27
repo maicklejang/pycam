@@ -28,7 +28,7 @@ import numpy as np
 
 from pycam.errors import InvalidDataError
 from pycam.Photogrammetry.alignment import align_masks, turntable_azimuths
-from pycam.Photogrammetry.camera import turntable_cameras
+from pycam.Photogrammetry.camera import Camera, turntable_cameras
 from pycam.Photogrammetry.carving import carve, carve_refined, vote_tolerance
 from pycam.Photogrammetry.images import load_image, resize_to_max, save_image
 from pycam.Photogrammetry.printability import (PrintReport, make_printable,
@@ -54,7 +54,8 @@ class ReconstructionConfig:
                  field_smoothing=1, mesh_smoothing=2, remove_small_parts=True,
                  object_size=None, center_model=True, debug_directory=None,
                  drop_outlier_views=True, texture=False, texture_config=None, auto_aim=True,
-                 wall_thickness=1.0, true_height=None, align_photos=True):
+                 wall_thickness=1.0, true_height=None, align_photos=True,
+                 texture_image_size=900):
         """ @param drop_outlier_views: ignore the photos whose silhouette does not fit to the
             rest of the series (a single wrong one ruins the whole model, since the carving
             intersects all of them)
@@ -67,11 +68,17 @@ class ReconstructionConfig:
             that a camera above the object cannot cut off is removed at that height
         @param align_photos: put every silhouette where a turntable would have put it,
             when that explains the photos better (see alignment.py)
+        @param texture_image_size: the photos are kept at this size for painting the
+            texture.  The silhouettes decide how exact the shape is and deserve every
+            pixel, but a texture of 1024 pixels does not - and keeping two dozen photos at
+            full size is what runs a phone out of memory.
         """
         self.resolution = int(resolution)
         self.wall_thickness = float(wall_thickness)
         self.true_height = None if true_height is None else float(true_height)
         self.align_photos = bool(align_photos)
+        self.texture_image_size = (None if texture_image_size is None
+                                   else int(texture_image_size))
         self.coarse_resolution = int(coarse_resolution)
         self.max_image_size = None if max_image_size is None else int(max_image_size)
         self.silhouette = silhouette or SilhouetteConfig()
@@ -298,7 +305,8 @@ def prepare_masks(image_paths, background_path=None, config=None, progress=None,
                             .format(os.path.basename(path)))
         masks.append(mask)
         if keep_images:
-            images.append(image)
+            kept, _scale = resize_to_max(image, config.texture_image_size)
+            images.append(kept)
         if debug_directory:
             stem = "{:03d}_{}".format(index, os.path.splitext(os.path.basename(path))[0])
             save_image(os.path.join(debug_directory, "mask_" + stem + ".png"), mask)
@@ -494,6 +502,9 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
         raise InvalidDataError("all silhouettes must have the same size: {}".format(shapes))
     if config.align_photos:
         masks = align_to_turntable(cameras, masks, low, high, warnings)
+    tolerance = config.max_missing_views
+    if tolerance == "auto":
+        tolerance = choose_tolerance(cameras, masks, low, high)
     _report(progress, "carving the volume", 0.35)
 
     def carving_progress(message, ratio):
@@ -501,7 +512,7 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
 
     grid = carve_refined(cameras, masks, low, high, resolution=config.resolution,
                          coarse_resolution=config.coarse_resolution,
-                         max_missing_views=config.max_missing_views,
+                         max_missing_views=tolerance,
                          outside_is_background=config.outside_is_background,
                          progress=carving_progress)
     if grid.count == 0:
@@ -539,7 +550,8 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
                 _report(progress, message, 0.94 + 0.05 * ratio)
 
             # the texture is painted while the model still stands where it was photographed
-            mesh = texture_mesh(mesh, cameras, images, masks=masks, grid=grid,
+            views, small_masks = texture_views(cameras, masks, images)
+            mesh = texture_mesh(mesh, views, images, masks=small_masks, grid=grid,
                                 config=config.texture_config, progress=texture_progress)
     if config.object_size:
         mesh = mesh.scaled_to_size(config.object_size, axes=(0, 1))
@@ -594,6 +606,62 @@ def align_to_turntable(cameras, masks, low, high, warnings):
                     "explains {:.0f} % of the silhouettes instead of {:.0f} %"
                     .format(correction, 100 * after, 100 * before))
     return aligned
+
+
+def texture_views(cameras, masks, images):
+    """ match the cameras and the silhouettes to the size of the kept photos
+
+    The silhouettes decide how exact the shape is, so they are analyzed as large as the
+    photos allow, while the photos that paint the texture are kept smaller - two dozen of
+    them at full size is what runs a phone out of memory.  Projecting into the smaller
+    photos needs the camera scaled down with them.
+    """
+    shape = np.asarray(images[0]).shape[:2]
+    if tuple(np.asarray(masks[0]).shape[:2]) == tuple(shape):
+        return cameras, masks
+    height, width = int(shape[0]), int(shape[1])
+    source = np.asarray(masks[0]).shape
+    rows = np.minimum((np.arange(height) * source[0] / height).astype(int), source[0] - 1)
+    columns = np.minimum((np.arange(width) * source[1] / width).astype(int), source[1] - 1)
+    smaller = [np.asarray(mask, dtype=bool)[rows][:, columns] for mask in masks]
+    views = [Camera(camera.intrinsics.resized(width, height), camera.rotation,
+                    camera.center)
+             for camera in cameras]
+    return views, smaller
+
+
+def choose_tolerance(cameras, masks, low, high, resolution=44, limit=None):
+    """ how many photos a voxel may be missing from before it is cut away
+
+    The tolerance is what keeps a photo in which the object sat somewhere else from eating
+    the model, and it costs size: on a glue stick of 20 mm, letting three photos in
+    twenty-four disagree made it 21.5 mm, while letting none made it 20.2 mm.  So it is
+    measured rather than assumed, from two things that are visible in the photos once they
+    have been put back onto the turntable:
+
+      - the movement that the alignment could not explain.  When every photo is still off
+        by a pixel or two, no single photo is to blame and only the tolerance helps; this
+        was measured to be the difference between 18.2 mm and 21.0 mm on a hand-held scan.
+      - photos that the carving cannot explain at all, which is what a silhouette looks
+        like when the object was found badly.  One such photo shows up as a view that is
+        explained to 80 % where the others reach 98 %.
+    """
+    limit = vote_tolerance(len(cameras)) if limit is None else int(limit)
+    if limit <= 0:
+        return 0
+    # a measurement that decides between 0 and 3 at a single value would make the size of
+    # the model jump: the same photos were measured at 0.4 % and at 0.6 % depending only on
+    # how far they had been reduced.  The tolerance follows the movement instead.
+    wobble = max(series_wobble(masks))
+    share = min(max((wobble - 0.005) / 0.010, 0.0), 1.0)
+    needed = int(round(limit * share))
+    if needed >= limit:
+        return limit
+    grid = carve(cameras, masks, low, high, resolution=resolution, max_missing_views=0)
+    if grid.count == 0:
+        return limit
+    shares = np.asarray(coverage_per_view(grid, cameras, masks))
+    return int(min(max(int((shares < 0.9).sum()), needed), limit))
 
 
 def _check_volume_usage(grid):

@@ -32,6 +32,11 @@ Version 0.7.0 - 2017-12-??
    really be created in them, and the finished model is handed to Android otherwise
  * pycam-photo3d: the photos of a hand-held scan are put back where a turntable would have
    put them, which keeps a wandering phone from eating the model
+ * pycam-photo3d: how many photos may disagree is measured from the photos instead of
+   assumed, which took the 1.5 mm that the tolerance added to every side of a clean scan
+ * pycam-photo3d: the detail levels spend on photo pixels instead of voxels, which was
+   measured to be where the exactness comes from
+ * pycam-photo3d: a finished scan can be sent to a print shop from the result screen
  * pycam-photo3d: the model is checked for printing - closed surface, one piece, material
    and the places that are thinner than a printer can make (--wall)
  * pycam-photo3d: the measured height of the object cuts off the cap that a camera above

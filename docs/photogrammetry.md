@@ -244,6 +244,55 @@ the real angles afterwards made the estimate worse rather than better, so the
 reconstruction does not try.  Turn the object roughly evenly, but do not fuss over it -
 keeping it in the same spot is what matters.
 
+## How many photos may disagree, and what it costs
+
+A photo in which the object sat somewhere else cuts into the model, so a voxel is kept
+even when a few photos do not vote for it.  That tolerance has a price, which was measured
+on a rendered glue stick of 20 x 20 x 80 mm, photographed cleanly from 24 angles:
+
+| photos allowed to disagree | model |
+| --- | --- |
+| none | 20.2 x 20.2 x 81.4 mm |
+| one | 20.9 x 20.9 x 81.5 mm |
+| three (one in eight) | 21.5 x 21.5 x 82.1 mm |
+
+Three quarters of the error of a clean scan was the tolerance itself.  It is therefore
+measured rather than assumed, from what the photos show once they have been put back onto
+the turntable:
+
+  - the movement that the alignment could not explain.  When every photo is still off by a
+    pixel or two, no single photo is to blame and only the tolerance helps - on a hand-held
+    scan that was the difference between 18.2 mm and 21.0 mm.  The tolerance follows this
+    movement gradually, because the same photos measured 0.4 % or 0.6 % depending only on
+    how far they had been reduced, and a model that jumps by 3 mm at such a line is worse
+    than one that is a little off.
+  - photos that the carving cannot explain at all, which is what a silhouette looks like
+    when the object was found badly.  One such photo shows up as a view explained to 80 %
+    where the others reach 98 %, and it is counted.
+
+Measured on the same glue stick, the choice matches the best setting of every series: a
+steady series comes out at 20.2 mm, a series with three nudged photos at 20.1 mm, a
+hand-held series at 21.0 mm, and a series with one spoiled photo at 21.5 mm instead of the
+12.3 mm that no tolerance would have left of it.
+
+## What the detail level should spend on
+
+The exactness of a model was measured to follow the photos rather than the voxels.  On a
+rendered sphere of 60 mm with exact silhouettes, the surface sat 0.18 mm from the truth
+with photos of 480 pixels and 0.09 mm with photos of 960 - and the voxel size, from 0.71 mm
+down to 0.25 mm, changed nothing at all while it made the reconstruction seven times
+slower.  The levels therefore spend on pixels and keep the voxels at what the shape needs:
+
+| level | voxels | pixels | a cylinder of 60 x 60 x 90 mm | time | triangles |
+| --- | --- | --- | --- | --- | --- |
+| fast | 90 | 800 | 59.7 x 59.9 x 90.9 mm | 3.7 s | 46000 |
+| normal | 110 | 1200 | 59.2 x 59.2 x 91.0 mm | 7.0 s | 70000 |
+| fine | 130 | 1600 | 59.7 x 59.2 x 91.1 mm | 8.7 s | 98000 |
+
+The photos are kept smaller for painting the texture than for finding the silhouettes: the
+shape deserves every pixel, a texture of 1024 pixels does not, and two dozen photos at full
+size is what runs a phone out of memory.
+
 ## The height of the model, and how to get it right
 
 Photos taken from a single height cannot cut the top off an object.  A camera that looks

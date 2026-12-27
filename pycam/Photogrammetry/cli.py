@@ -88,8 +88,11 @@ def _add_reconstruction_arguments(parser):
     group = parser.add_argument_group("reconstruction")
     group.add_argument("--resolution", type=int, default=160,
                        help="number of voxels along the longest axis (higher = more detail)")
-    group.add_argument("--max-image-size", type=int, default=900,
-                       help="photos are shrunk to this size before they are analyzed")
+    group.add_argument("--max-image-size", type=int, default=1200,
+                       help="photos are shrunk to this size before they are analyzed - the "
+                            "exactness of the model follows this, not the resolution")
+    group.add_argument("--texture-image-size", type=int, default=900,
+                       help="photos are kept at this size for painting the texture")
     group.add_argument("--method", choices=MASK_METHODS, default="auto",
                        help="how the object is separated from the background")
     group.add_argument("--threshold", type=float,
@@ -162,6 +165,7 @@ def _get_config(args):
                                    views=getattr(args, "texture_views", 3))
     return ReconstructionConfig(resolution=args.resolution,
                                 max_image_size=args.max_image_size,
+                                texture_image_size=args.texture_image_size,
                                 silhouette=silhouette,
                                 max_missing_views=args.max_missing_views,
                                 true_height=args.true_height, wall_thickness=args.wall,

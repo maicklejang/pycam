@@ -98,12 +98,11 @@ def _writable(path):
     return True
 
 
-def publish_to_phone(paths, folder="Download"):
-    """ copy finished files into a shared folder of the phone through Android
+def _hand_to_android(path, folder="Download"):
+    """ give one file to the system, which files it where the user expects it
 
-    From Android 10 on an application may not write into the shared folders directly, but
-    it may hand a file to the system, which files it where the user expects it.  Returns
-    the descriptions of the stored files, or an empty list when that is not possible.
+    @returns: a tuple of the content address Android gives the file and its description,
+        or (None, None) when that is not possible
     """
     try:
         from jnius import autoclass, cast  # noqa: F401 (cast keeps older jnius happy)
@@ -111,28 +110,67 @@ def publish_to_phone(paths, folder="Download"):
         ContentValues = autoclass("android.content.ContentValues")
         MediaStore = autoclass("android.provider.MediaStore$Downloads")
         resolver = activity.getContentResolver()
+        with open(path, "rb") as source:
+            data = source.read()
+        values = ContentValues()
+        values.put("_display_name", os.path.basename(path))
+        values.put("mime_type", "application/octet-stream")
+        values.put("relative_path", "{}/PyCAM".format(folder))
+        uri = resolver.insert(MediaStore.EXTERNAL_CONTENT_URI, values)
+        if uri is None:
+            return None, None
+        stream = resolver.openOutputStream(uri)
+        stream.write(bytearray(data))
+        stream.flush()
+        stream.close()
+        return uri, "{}/PyCAM/{}".format(folder, os.path.basename(path))
     except Exception:
-        return []
+        return None, None
+
+
+def publish_to_phone(paths, folder="Download"):
+    """ copy finished files into a shared folder of the phone through Android
+
+    From Android 10 on an application may not write into the shared folders directly, but
+    it may hand a file to the system, which files it where the user expects it.  Returns
+    the descriptions of the stored files, or an empty list when that is not possible.
+    """
     written = []
     for path in paths:
-        try:
-            with open(path, "rb") as source:
-                data = source.read()
-            values = ContentValues()
-            values.put("_display_name", os.path.basename(path))
-            values.put("mime_type", "application/octet-stream")
-            values.put("relative_path", "{}/PyCAM".format(folder))
-            uri = resolver.insert(MediaStore.EXTERNAL_CONTENT_URI, values)
-            if uri is None:
-                continue
-            stream = resolver.openOutputStream(uri)
-            stream.write(bytearray(data))
-            stream.flush()
-            stream.close()
-            written.append("{}/PyCAM/{}".format(folder, os.path.basename(path)))
-        except Exception:
-            continue
+        _uri, description = _hand_to_android(path, folder=folder)
+        if description is not None:
+            written.append(description)
     return written
+
+
+def share_file(path, subject="3D scan"):
+    """ offer a finished file to the other applications of the phone
+
+    This is how a scan reaches a print shop: the file goes to the system first, which
+    hands every application that can take a model a reference to it - a messenger, a mail,
+    or the application of a printing service.
+
+    @returns: True when the phone opened the list of applications
+    """
+    uri, _description = _hand_to_android(path)
+    if uri is None:
+        return False
+    try:
+        from jnius import autoclass, cast
+        activity = autoclass("org.kivy.android.PythonActivity").mActivity
+        Intent = autoclass("android.content.Intent")
+        String = autoclass("java.lang.String")
+        intent = Intent(Intent.ACTION_SEND)
+        intent.setType("application/octet-stream")
+        intent.putExtra(Intent.EXTRA_STREAM, cast("android.os.Parcelable", uri))
+        intent.putExtra(Intent.EXTRA_SUBJECT, cast("java.lang.CharSequence",
+                                                   String(str(subject))))
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        activity.startActivity(Intent.createChooser(
+            intent, cast("java.lang.CharSequence", String(str(subject)))))
+        return True
+    except Exception:
+        return False
 
 
 def _external_root():

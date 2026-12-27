@@ -136,6 +136,12 @@ TEXTS = {
     "building the model": "모델 만드는 중",
     "the model is ready": "모델 완성",
     "save STL": "STL 저장",
+    "send for printing": "출력 업체로 보내기",
+    "sending is not possible": "보낼 수 없습니다",
+    "This phone did not offer any application for the file. The model is saved - send it "
+    "from the file manager.":
+        "이 휴대폰에서 파일을 받을 수 있는 앱을 찾지 못했습니다. 모델은 저장되었으니 파일 "
+        "관리자에서 보내 주세요.",
     "back to the photos": "사진으로 돌아가기",
     "saved": "저장됨",
     "the model could not be built": "모델을 만들지 못했습니다",

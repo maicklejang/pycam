@@ -63,6 +63,18 @@ turntable would have put them, and the result screen says how much had to be cor
 hand-held scan of a glue stick went from 19 x 21 x 62 mm to 22 x 21 x 84 mm that way (the
 object is 20 x 20 x 80).
 
+How many photos may disagree is measured from the photos themselves.  A steady series is
+intersected strictly, which is what makes it come out at its true size; a series that still
+moves after the correction, or one in which a photo found the object badly, is given room.
+On a glue stick of 20 x 20 x 80 mm this was the difference between 20.2 mm and 21.5 mm.
+
+The quality levels spend on photo pixels rather than on voxels, because that is where the
+exactness was measured to come from.  "fine" is now both more exact and twice as fast as it
+was, with half the triangles.
+
+When a model is ready, "send for printing" hands the file to any application of the phone
+that can take it - a messenger, a mail, or the application of a printing service.
+
 The steps between the photos do not have to be exact.  Turns that were off by 6 degrees
 changed a measured model by less than half a millimetre, so turn the object roughly evenly
 and spend the care on keeping it in the same spot instead.

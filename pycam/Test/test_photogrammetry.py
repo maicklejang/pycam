@@ -1458,3 +1458,51 @@ class TestTurntableAlignment(pycam.Test.PycamTestCase):
         kept = pipeline.align_to_turntable(self.cameras, nonsense, self.low, self.high,
                                            warnings)
         self.assertIs(kept[0], nonsense[0])
+
+
+class TestMeasuredTolerance(pycam.Test.PycamTestCase):
+    """ the carving decides for itself how many photos may disagree """
+
+    def setUp(self):
+        radius, height = 10.0, 80.0
+
+        def contains(points):
+            return ((points[:, 0] ** 2 + points[:, 1] ** 2 < radius ** 2)
+                    & (points[:, 2] > 0) & (points[:, 2] < height))
+
+        points = synthetic.sample_solid(contains, (-radius, -radius, 0.0),
+                                        (radius, radius, height), resolution=90)
+        self.cameras = turntable_cameras(CameraIntrinsics.from_fov(480, 640, 60.0),
+                                         np.linspace(0.0, 360.0, 24, endpoint=False),
+                                         280.0, 160.0, target_z=40.0)
+        self.masks = synthetic.render_masks(self.cameras, points, grow=0)
+        self.low, self.high = (-30.0, -30.0, 0.0), (30.0, 30.0, 100.0)
+
+    def _chosen(self, masks):
+        return pipeline.choose_tolerance(self.cameras, masks, self.low, self.high)
+
+    def test_a_clean_series_needs_no_tolerance(self):
+        self.assertEqual(self._chosen(self.masks), 0)
+
+    def test_a_series_that_still_wobbles_keeps_the_tolerance(self):
+        generator = np.random.default_rng(7)
+        shaky = [alignment.shifted(mask, (round(a), round(b)))
+                 for mask, a, b in zip(self.masks, generator.normal(0, 4, 24),
+                                       generator.normal(0, 18, 24))]
+        self.assertGreater(self._chosen(shaky), 0)
+
+    def test_a_photo_in_which_the_object_was_found_badly_is_counted(self):
+        spoiled = list(self.masks)
+        broken = np.array(self.masks[7])
+        broken[:, : broken.shape[1] // 2] = False
+        spoiled[7] = broken
+        self.assertGreater(self._chosen(spoiled), 0)
+
+    def test_a_clean_series_comes_out_at_its_true_size(self):
+        """ the tolerance used to add 1.5 mm to every side of this object """
+        result = reconstruct_from_masks(self.cameras, self.masks, self.low, self.high,
+                                        config=ReconstructionConfig(resolution=100,
+                                                                    center_model=False))
+        size = np.asarray(result.mesh.size, dtype=float)
+        self.assertLess(abs(size[0] - 20.0), 1.0, "the model is not 20 mm wide")
+        self.assertLess(abs(size[1] - 20.0), 1.0, "the model is not 20 mm deep")
