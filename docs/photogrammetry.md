@@ -180,6 +180,11 @@ in 14 of 16 photos: the old rule cut the model down to 78 % of the object, the n
 93 %.  Photos that show the whole object give exactly the same model as before.
 `--allow-cropped-photos` switches the carving outside of every frame off by hand.
 
+The direction of the photos and the field of view belong together: the angle of a camera is
+given across the width of a picture, so a picture that is turned by a quarter needs the
+converted angle.  A 50 degree lens on a 640 x 480 sensor sees 38.6 degrees across the
+turned picture; using 50 anyway shrank a 60 x 60 x 90 mm object to 39 x 39 x 17 mm.
+
 A flat object needs a low camera.  The thickness of an object can only be seen from the
 side: with the phone 7 degrees above a 35 mm thick object the model comes out as 38 mm,
 at 28 degrees it is already 55 mm.  Stand the phone at about the height of the object.

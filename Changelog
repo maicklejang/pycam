@@ -23,6 +23,15 @@ Version 0.7.0 - 2017-12-??
    model from one edge of the picture to the other
  * Android application: the model is turned, moved and magnified with the fingers, and the
    setup screen says how steeply the phone looks down at the object
+ * Android application: turning the photos upright converts the field of view as well, and
+   an unknown orientation is no longer guessed - a turned photo with the original angle
+   made every model flat and far too small
+ * Android application: the sample scan states the size of the virtual object, so that it
+   no longer complains about a setup that the user cannot change
+ * Android application: the shared folders of the phone are only offered when a file can
+   really be created in them, and the finished model is handed to Android otherwise
+ * pycam-photo3d: the drawing data of a model is prepared once instead of for every
+   picture, which makes a view of a large model about twenty times faster
  * new Android application ("android/"): the same scanner running on a phone
  * switch to Python3 (removing support for Python2)
  * switch to GTK3 (from GTK2)

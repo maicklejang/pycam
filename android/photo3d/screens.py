@@ -89,6 +89,7 @@ class HomeScreen(Screen):
 
     def _demo_scan(self):
         self.manager.app.camera_mode = "demo"
+        self.manager.get_screen("setup").describe_demo_object()
         self.manager.current = "setup"
 
     def _show_help(self):
@@ -150,6 +151,19 @@ class SetupScreen(Screen):
         layout.add_widget(action_button(_("start"), self._start, primary=True))
         layout.add_widget(action_button(_("back"), self._back))
         self.add_widget(layout)
+
+    def describe_demo_object(self):
+        """ fill in the size of the virtual object of the sample scan
+
+        The sample has to show a scan that works: if the stated size does not match the
+        object, the reconstruction reports a setup that does not explain the photos - on a
+        scan that the user cannot do anything about.
+        """
+        from photo3d.camera_provider import DemoCameraProvider
+        self.fields["object_diameter"].input.text = "{:.0f}".format(
+            DemoCameraProvider.SEARCH_DIAMETER)
+        self.fields["object_height"].input.text = "{:.0f}".format(
+            DemoCameraProvider.SEARCH_HEIGHT)
 
     def on_pre_enter(self):
         self._judge_setup()
@@ -453,9 +467,13 @@ class ResultScreen(Screen):
         self._render_pending = False
         self._targets = {}
         self.failed = False
+        self._samples = None
+        self._draft = None
 
     def on_pre_enter(self):
         self._result = None
+        self._samples = None
+        self._draft = None
         self.failed = False
         self.picture.reset()
         self.save_button.disabled = True
@@ -512,6 +530,7 @@ class ResultScreen(Screen):
                              else _("the surface is closed and ready for machining"))
         self.save_button.disabled = False
         self.slider.disabled = False
+        self._prepare_samples()
         self._render()
 
     def _render(self):
@@ -524,17 +543,23 @@ class ResultScreen(Screen):
         self.picture.azimuth = float(value)
         self._render()
 
+    def _prepare_samples(self):
+        """ work out the drawing data once - it is the expensive part of a picture """
+        from pycam.Photogrammetry.preview import MeshSamples
+        self._samples = MeshSamples.of(self._result.mesh)
+        # a draft of at most 25000 samples follows the fingers without a delay
+        self._draft = self._samples.reduced(25000)
+
     def _render_now(self):
         self._render_pending = False
-        if self._result is None:
+        if (self._result is None) or (self._samples is None):
             return
-        from pycam.Photogrammetry.preview import render_mesh
         view = self.picture
-        # while a finger is on the model a smaller picture keeps the movement smooth
-        edge = 240 if view.interacting else 440
-        image = render_mesh(self._result.mesh, azimuth=view.azimuth,
-                            elevation=view.elevation, zoom=view.zoom,
-                            shift=tuple(view.shift), size=(edge, edge))
+        # while a finger is on the model a smaller and thinner picture is drawn
+        samples = self._draft if view.interacting else self._samples
+        edge = 260 if view.interacting else 440
+        image = samples.render(azimuth=view.azimuth, elevation=view.elevation,
+                               zoom=view.zoom, shift=tuple(view.shift), size=(edge, edge))
         self.picture.texture = array_to_texture(image)
         if self.slider.value != view.azimuth:
             # the slider follows the fingers without starting another drawing
@@ -550,7 +575,7 @@ class ResultScreen(Screen):
             show_message(_("saving failed"), str(exc))
             return
         show_message(_("saved"),
-                     "\n\n".join(storage.describe_location(path) for path in paths)
+                     "\n\n".join(storage.describe_location(str(path)) for path in paths)
                      + "\n\n"
                      + _("Copy the STL file to your computer to use it with PyCAM."))
 

@@ -32,7 +32,9 @@ icon.filename = %(source.dir)s/data/icon.png
 orientation = portrait
 fullscreen = 0
 
-android.permissions = CAMERA
+# WRITE_EXTERNAL_STORAGE only has an effect up to Android 10; from Android 11 on the
+# finished model is handed to the system, which files it in the Downloads folder
+android.permissions = CAMERA, WRITE_EXTERNAL_STORAGE
 android.api = 34
 android.minapi = 24
 # every architecture is built separately (Python and numpy are compiled for each of them),

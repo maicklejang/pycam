@@ -179,12 +179,43 @@ class TestCameraOrientation(pycam.Test.PycamTestCase):
         self.assertIsNone(turn_upright(None, 90))
 
     def test_the_photos_of_a_provider_are_turned(self):
+        from photo3d.camera_provider import BaseCameraProvider, turn_upright
+
+        class Fake(BaseCameraProvider):
+            def __init__(self):
+                self.frame = np.zeros((240, 320, 3), dtype=np.uint8)
+
+            def _raw_frame(self):
+                return self.frame
+
+            def capture(self):
+                return turn_upright(self.frame.copy(), self.rotation)
+
+        provider = Fake()
+        self.assertEqual(provider.capture().shape[:2], (240, 320))
+        self.assertEqual(provider.raw_frame_shape(), (240, 320))
+        provider.rotation = 90
+        self.assertEqual(provider.capture().shape[:2], (320, 240))
+        self.assertEqual(provider.latest_frame().shape[:2], (320, 240))
+        # the raw shape is what the camera delivers, whatever the pictures are turned by
+        self.assertEqual(provider.raw_frame_shape(), (240, 320))
+
+    def test_the_virtual_camera_is_never_turned(self):
+        """ its photos are rendered for the assumed setup - turning them breaks the scan """
         from photo3d.camera_provider import DemoCameraProvider
         provider = DemoCameraProvider(resolution=(240, 320))
-        upright = provider.capture()
         provider.rotation = 90
-        turned = provider.capture()
-        self.assertEqual(upright.shape[:2][::-1], turned.shape[:2])
+        self.assertEqual(provider.rotation, 0)
+        self.assertEqual(provider.capture().shape[:2], (320, 240))
+
+    def test_a_turned_photo_is_given_the_matching_field_of_view(self):
+        from photo3d.camera_provider import rotated_field_of_view
+        # a camera that sees 50 degrees across 640 pixels sees 38.6 across its 480 pixels
+        self.assertAlmostEqual(rotated_field_of_view(50.0, (480, 640), 90), 38.6, delta=0.2)
+        self.assertAlmostEqual(rotated_field_of_view(50.0, (480, 640), 270), 38.6, delta=0.2)
+        self.assertEqual(rotated_field_of_view(50.0, (480, 640), 0), 50.0)
+        self.assertEqual(rotated_field_of_view(50.0, (480, 640), 180), 50.0)
+        self.assertEqual(rotated_field_of_view(50.0, None, 90), 50.0)
 
     def test_looking_at_the_image_does_not_use_it_up(self):
         from photo3d.camera_provider import DemoCameraProvider
@@ -323,6 +354,44 @@ class TestModelView(pycam.Test.PycamTestCase):
 
 
 @requires_app
+class TestExportTargets(pycam.Test.PycamTestCase):
+    """ only the places that can really be written to are offered """
+
+    def test_a_folder_that_refuses_a_file_is_not_offered(self):
+        from photo3d import storage
+        directory = tempfile.mkdtemp(prefix="pycam-target-")
+        try:
+            self.assertTrue(storage._writable(directory))
+            os.chmod(directory, 0o500)
+            if os.geteuid() == 0:
+                self.skipTest("the superuser may write into any directory")
+            self.assertFalse(storage._writable(directory))
+            offered = [path for _name, path in storage.export_targets(directory)]
+            self.assertNotIn(directory, offered)
+        finally:
+            os.chmod(directory, 0o700)
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_the_folder_of_the_scan_comes_first(self):
+        from photo3d import storage
+        directory = tempfile.mkdtemp(prefix="pycam-target-")
+        try:
+            targets = storage.export_targets(directory)
+            self.assertTrue(targets)
+            self.assertEqual(targets[0][1], directory)
+            self.assertEqual(len({path for _name, path in targets}), len(targets))
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_handing_the_files_to_the_phone_needs_android(self):
+        from photo3d import storage
+        # without Android there is nothing to hand the files to
+        self.assertEqual(storage.publish_to_phone(["/does/not/exist"]), [])
+        self.assertNotIn(storage.PHONE_DOWNLOADS,
+                         [path for _name, path in storage.export_targets()])
+
+
+@requires_app
 class TestKoreanTexts(pycam.Test.PycamTestCase):
     """ the interface switches to Korean only when a font can draw it """
 
@@ -381,6 +450,8 @@ class TestApplicationFlow(pycam.Test.PycamTestCase):
         from kivy.clock import Clock
         from photo3d.app import Photo3DApp
         application = Photo3DApp(camera_mode="demo")
+        # a phone that reports a sideways sensor must not turn the rendered demo photos
+        application.camera_rotation = 90
         state = {"result": None, "headline": "", "files": [], "directory": None}
 
         def script():
@@ -391,7 +462,7 @@ class TestApplicationFlow(pycam.Test.PycamTestCase):
             setup = manager.get_screen("setup")
             setup.count.text = "8"
             setup.detail.text = "fast"
-            setup.fields["object_diameter"].input.text = "120"
+            # the size of the virtual object is filled in by the sample scan itself
             # the setup screen says how steeply the phone looks down
             state["angle_hint"] = setup.verdict.text
             setup.fields["height"].input.text = "600"
@@ -420,6 +491,8 @@ class TestApplicationFlow(pycam.Test.PycamTestCase):
                 yield
             state["headline"] = result.headline.text
             state["result"] = result._result
+            if result._result is not None:
+                state["warnings"] = list(result._result.warnings)
             state["destinations"] = list(result._targets)
             if result._result is not None:
                 result._save()
@@ -453,6 +526,12 @@ class TestApplicationFlow(pycam.Test.PycamTestCase):
         # the virtual object of the demo camera is 60 x 60 x 90 mm
         self.assertAlmostEqual(mesh.size[0], 60.0, delta=8.0)
         self.assertAlmostEqual(mesh.size[2], 90.0, delta=10.0)
+        self.assertEqual(application.session.field_of_view, application.configured_fov)
+        # the sample scan has to be a scan that works - a complaint about the setup would
+        # be about the sample itself, and nobody can do anything about that
+        self.assertEqual(state["warnings"], [],
+                         "the sample scan complains about itself: {}".format(
+                             state["warnings"]))
         self.assertIn("model.stl", state["files"])
         self.assertIn("session.json", state["files"])
         self.assertTrue(state["blocked_without_reference"])

@@ -28,6 +28,11 @@ import datetime
 import os
 
 
+# a destination that is not a directory: the files are handed to Android, which stores
+# them in the Downloads folder of the phone
+PHONE_DOWNLOADS = "<phone-downloads>"
+
+
 def is_android():
     return "ANDROID_ARGUMENT" in os.environ
 
@@ -72,7 +77,62 @@ def new_scan_directory(prefix="scan"):
 
 
 def _writable(path):
-    return bool(path) and os.path.isdir(path) and os.access(path, os.W_OK)
+    """ can a file really be created in this directory?
+
+    os.access() only looks at the permission bits of the file system.  Android answers
+    "yes" for the shared folders of the phone and then refuses the write anyway, which is
+    why a real file is created and removed again here.
+    """
+    if not path or not os.path.isdir(path):
+        return False
+    probe = os.path.join(path, ".pycam-write-test")
+    try:
+        with open(probe, "wb") as target:
+            target.write(b"")
+    except Exception:
+        return False
+    try:
+        os.remove(probe)
+    except OSError:
+        pass
+    return True
+
+
+def publish_to_phone(paths, folder="Download"):
+    """ copy finished files into a shared folder of the phone through Android
+
+    From Android 10 on an application may not write into the shared folders directly, but
+    it may hand a file to the system, which files it where the user expects it.  Returns
+    the descriptions of the stored files, or an empty list when that is not possible.
+    """
+    try:
+        from jnius import autoclass, cast  # noqa: F401 (cast keeps older jnius happy)
+        activity = autoclass("org.kivy.android.PythonActivity").mActivity
+        ContentValues = autoclass("android.content.ContentValues")
+        MediaStore = autoclass("android.provider.MediaStore$Downloads")
+        resolver = activity.getContentResolver()
+    except Exception:
+        return []
+    written = []
+    for path in paths:
+        try:
+            with open(path, "rb") as source:
+                data = source.read()
+            values = ContentValues()
+            values.put("_display_name", os.path.basename(path))
+            values.put("mime_type", "application/octet-stream")
+            values.put("relative_path", "{}/PyCAM".format(folder))
+            uri = resolver.insert(MediaStore.EXTERNAL_CONTENT_URI, values)
+            if uri is None:
+                continue
+            stream = resolver.openOutputStream(uri)
+            stream.write(bytearray(data))
+            stream.flush()
+            stream.close()
+            written.append("{}/PyCAM/{}".format(folder, os.path.basename(path)))
+        except Exception:
+            continue
+    return written
 
 
 def _external_root():
@@ -109,13 +169,22 @@ def export_targets(scan_directory=None):
             candidate = os.path.join(root, folder)
             if _writable(candidate):
                 targets.append((name, candidate))
-    # no duplicates, and only what exists
+    if is_android():
+        # Android hands the files to the system instead, which puts them where the user
+        # looks for them.  This works on the versions that refuse a direct write.
+        targets.append(("Downloads", PHONE_DOWNLOADS))
+    # no duplicates, and only what can really be written to
     seen = set()
     result = []
     for name, directory in targets:
-        full = os.path.abspath(os.path.expanduser(directory))
-        if full in seen or not _writable(full):
-            continue
+        if directory == PHONE_DOWNLOADS:
+            full = directory
+            if (full in seen) or any(label == name for label, _path in result):
+                continue
+        else:
+            full = os.path.abspath(os.path.expanduser(directory))
+            if (full in seen) or not _writable(full):
+                continue
         seen.add(full)
         result.append((name, full))
     return result

@@ -31,6 +31,7 @@ Three implementations are available and the first usable one is selected:
 Every provider delivers a widget for the live preview and a photo as an RGB array.
 """
 
+import math
 import os
 
 import numpy as np
@@ -75,6 +76,11 @@ class BaseCameraProvider:
         """ return the newest image as the camera delivers it (or None) """
         return None
 
+    def raw_frame_shape(self):
+        """ the shape of the pictures as the camera delivers them (or None) """
+        frame = self._raw_frame()
+        return None if frame is None else frame.shape[:2]
+
     def capture(self):
         """ return the current image as an RGB array (shape: height x width x 3) """
         raise NotImplementedError
@@ -95,6 +101,24 @@ def turn_upright(image, rotation):
     if steps == 0:
         return image
     return np.ascontiguousarray(np.rot90(image, steps))
+
+
+def rotated_field_of_view(field_of_view, frame_shape, rotation):
+    """ return the horizontal field of view of a picture that was turned upright
+
+    The angle of a camera is given across the width of its pictures.  Turning a picture by
+    a quarter makes its former height the new width, so the angle has to be converted -
+    otherwise the reconstruction assumes a wider lens than the camera has and the model
+    comes out flat and far too small.
+    """
+    steps = int(round((rotation % 360) / 90.0)) % 4
+    if (steps % 2 == 0) or frame_shape is None:
+        return float(field_of_view)
+    height, width = int(frame_shape[0]), int(frame_shape[1])
+    if (width <= 0) or (height <= 0):
+        return float(field_of_view)
+    half = math.tan(math.radians(float(field_of_view)) / 2.0) * height / width
+    return math.degrees(2.0 * math.atan(half))
 
 
 def detect_rotation():
@@ -118,7 +142,9 @@ def detect_rotation():
         # the picture has to be turned back by what the sensor adds and the user takes away
         return (360 - ((sensor - turns) % 360)) % 360
     except Exception:
-        return 90
+        # a guess would silently ruin every scan (the photos and the assumed field of view
+        # would no longer match), so the live image is left as it is and the user turns it
+        return 0
 
 
 def texture_to_array(texture):
@@ -260,6 +286,12 @@ class DemoCameraProvider(BaseCameraProvider):
 
     name = "demo"
     description = "virtual test object (no camera needed)"
+    # the size of the virtual object, and the search volume that the setup screen offers
+    # for the sample scan: a little larger than the object, as it should be for a real one
+    OBJECT_HEIGHT = 90.0
+    OBJECT_DIAMETER = 60.0
+    SEARCH_HEIGHT = 100.0
+    SEARCH_DIAMETER = 80.0
 
     def __init__(self, resolution=(480, 640), rig=None, count=24):
         from pycam.Photogrammetry import synthetic
@@ -272,11 +304,13 @@ class DemoCameraProvider(BaseCameraProvider):
         intrinsics = CameraIntrinsics.from_fov(width, height, 50.0)
         distance = rig.distance if rig else 350.0
         camera_height = rig.height if rig else 200.0
-        # the virtual camera has to use exactly the setup that the reconstruction assumes
-        target_z = rig.effective_target_z if rig else 60.0
+        # the virtual camera aims at the middle of the object it renders - which is what
+        # everybody does with a real camera, and what the reconstruction assumes
+        target_z = self.OBJECT_HEIGHT / 2
         cameras = turntable_cameras(intrinsics, turntable_angles(count), distance=distance,
                                     height=camera_height, target_z=target_z)
-        shape = synthetic.demo_object(height=90.0, base_radius=30.0)
+        shape = synthetic.demo_object(height=self.OBJECT_HEIGHT,
+                                      base_radius=self.OBJECT_DIAMETER / 2)
         points = synthetic.sample_solid(shape, (-60.0, -60.0, 0.0), (60.0, 60.0, 120.0),
                                         resolution=70)
         masks = synthetic.render_masks(cameras, points)
@@ -300,6 +334,16 @@ class DemoCameraProvider(BaseCameraProvider):
     def _update_widget(self):
         if self._widget is not None:
             self._widget.texture = array_to_texture(self._photos[self._index])
+
+    # the virtual camera renders its photos for the assumed setup - turning them would
+    # only break the agreement between the photos and the field of view
+    @property
+    def rotation(self):
+        return 0
+
+    @rotation.setter
+    def rotation(self, value):
+        pass
 
     def _raw_frame(self):
         return self._photos[self._index]

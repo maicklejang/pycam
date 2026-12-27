@@ -37,7 +37,8 @@ from pycam.Photogrammetry.texturing import TextureConfig
 
 from photo3d import storage
 from photo3d.texts import install as install_korean
-from photo3d.camera_provider import CameraError, create_provider, default_provider_name
+from photo3d.camera_provider import (CameraError, create_provider, default_provider_name,
+                                     detect_rotation, rotated_field_of_view)
 from photo3d.screens import (DETAIL_LEVELS, CaptureScreen, HomeScreen, ResultScreen,
                              SetupScreen)
 from photo3d.widgets import BACKGROUND
@@ -58,15 +59,17 @@ class Photo3DApp(App):
         self.shot_count = 24
         self.detail = "normal"
         self.texture = True
+        self.configured_fov = 50.0
         # the camera sensor of a phone is built in sideways - this turns its pictures
-        # upright again, and the user can correct it on the capture screen
-        from photo3d.camera_provider import detect_rotation
+        # upright again.  It stays at zero unless the phone states both angles, since a
+        # guess would ruin a scan; the capture screen lets the user turn the image.
         self.camera_rotation = detect_rotation()
 
     def build(self):
         # Korean texts need a font that contains the Hangul syllables; without one the
         # application stays English instead of drawing rows of empty boxes
         install_korean()
+        self._ask_for_permissions()
         Window.clearcolor = BACKGROUND
         manager = ScreenManager(transition=SlideTransition(duration=0.15))
         manager.app = self
@@ -95,14 +98,28 @@ class Photo3DApp(App):
 
     # -- the state of one scan -----------------------------------------------------------
 
+    @staticmethod
+    def _ask_for_permissions():
+        """ ask for the camera (and, on older phones, for the shared storage) """
+        try:
+            from android.permissions import Permission, request_permissions
+        except Exception:
+            return
+        try:
+            request_permissions([Permission.CAMERA, Permission.WRITE_EXTERNAL_STORAGE])
+        except Exception:
+            # a phone that refuses is not a reason to stop - the application folder works
+            pass
+
     def start_session(self, values, count, detail, texture=True):
         """ prepare a new capture session with the given setup """
         self.close_camera()
         rig = TurntableRig(distance=values["distance"], height=values["height"],
                            object_diameter=values["object_diameter"],
                            object_height=values["object_height"])
+        self.configured_fov = float(values["fov"])
         session = CaptureSession(storage.new_scan_directory(), rig=rig,
-                                 field_of_view=values["fov"])
+                                 field_of_view=self.configured_fov)
         self.session = session
         self.controller = CaptureController(session=session)
         self.background_image = None
@@ -127,12 +144,28 @@ class Photo3DApp(App):
                 pass
             self.provider = None
 
+    def match_field_of_view(self):
+        """ keep the field of view in step with the direction of the photos
+
+        The angle of a camera is given across the width of its pictures.  As soon as the
+        pictures are turned upright, their width is what used to be their height - and
+        the reconstruction would otherwise assume a much wider lens.
+        """
+        if (self.session is None) or (self.provider is None):
+            return
+        shape = self.provider.raw_frame_shape()
+        rotation = getattr(self.provider, "rotation", 0)
+        self.session.field_of_view = rotated_field_of_view(self.configured_fov, shape,
+                                                           rotation)
+
     def store_background(self, image):
+        self.match_field_of_view()
         self.controller.store_background(image)
         self.background_image = image
         self.controller.save()
 
     def store_shot(self, image):
+        self.match_field_of_view()
         from pycam.Photogrammetry.camera import turntable_angles
         angles = turntable_angles(self.shot_count)
         index = min(len(self.session), len(angles) - 1)
@@ -161,11 +194,14 @@ class Photo3DApp(App):
         return reconstruct(self.session, config=self.reconstruction_config(), progress=progress)
 
     def save_result(self, result, directory=None):
-        """ store the model and return the written paths
+        """ store the model and return the descriptions of the written files
 
-        @param directory: where the files are written (default: next to the photos)
+        @param directory: where the files are written (default: next to the photos).
+            storage.PHONE_DOWNLOADS hands them to Android, which files them in the
+            Downloads folder of the phone.
         """
-        directory = directory or self.session.directory
+        to_the_phone = (directory == storage.PHONE_DOWNLOADS)
+        directory = self.session.directory if (to_the_phone or not directory) else directory
         os.makedirs(directory, exist_ok=True)
         paths = [result.mesh.write_stl(os.path.join(directory, "model.stl"))]
         if result.mesh.has_texture:
@@ -181,6 +217,12 @@ class Photo3DApp(App):
         except Exception:
             # a missing image backend must not prevent the export of the model
             pass
+        if to_the_phone:
+            filed = storage.publish_to_phone(paths)
+            if not filed:
+                raise RuntimeError("Android did not accept the files - they are stored in "
+                                   "the folder of the scan instead:\n{}".format(directory))
+            return filed
         return paths
 
 

@@ -21,7 +21,11 @@ phone camera is built in sideways, so its pictures arrive lying on their side) a
 that the reconstruction would use is tinted.  Whether the object is recognized can therefore
 be seen *before* the photo, together with a sentence that says what is wrong.  "turn the
 image" corrects the direction by hand if the phone reports it wrongly; it is settled before
-the first photo, because all photos of a session have to be turned the same way.
+the first photo, because all photos of a session have to be turned the same way.  Turning
+the pictures also converts the field of view of the camera, which is given across the width
+of a picture - without that the reconstruction assumes a much wider lens and the model comes
+out flat and far too small.  A phone that does not state both of its angles is left alone
+instead of being guessed at.
 
 The reference photo of the empty background is the first step and the one that decides
 whether a scan works at all: it is what tells the object from everything behind it.  The
@@ -36,8 +40,10 @@ No permission is needed for that directory - connect the phone to a computer or 
 manager to fetch the STL file.
 
 The result screen offers the places that the model can be written to: the folder of the
-scan, the folder of all scans and - when Android lets the application write there - the
-Downloads and Documents folders of the phone.
+scan, the folder of all scans and the Downloads folder of the phone.  A shared folder is
+only offered when a file can really be created in it - from Android 11 on an application
+may not write there directly, and the permission bits say otherwise.  On those versions the
+finished files are handed to the system instead, which files them under `Download/PyCAM`.
 
 
 ## Installing the finished APK

@@ -131,19 +131,55 @@ def render_points(points, normals=None, azimuth=35.0, elevation=25.0, size=(420,
     return image
 
 
+class MeshSamples:
+    """ everything that is needed to draw a mesh, prepared once
+
+    Preparing the samples is what costs the time - smoothing the normals of a model with
+    100000 triangles takes about 400 ms, while drawing them takes 20 ms.  Keeping them
+    makes every further view of the same model practically free, which is what lets the
+    model be turned with a finger.
+    """
+
+    def __init__(self, centers, normals=None, color=OBJECT_COLOR):
+        self.centers = centers
+        self.normals = normals
+        self.color = color
+
+    @classmethod
+    def of(cls, mesh, textured=True):
+        if mesh.is_empty:
+            return cls(np.zeros((0, 3)))
+        centers = mesh.triangle_corners.mean(axis=1)
+        # the averaged vertex normals avoid the speckled look of the raw triangle normals
+        normals = mesh.vertex_normals(smoothing=2)[mesh.faces].mean(axis=1)
+        color = _texture_colors(mesh) if (textured and mesh.has_texture) else OBJECT_COLOR
+        return cls(centers, normals, color)
+
+    def reduced(self, limit):
+        """ return a thinned out copy for a quick draft while the model is being moved """
+        step = max(1, int(np.ceil(len(self.centers) / max(int(limit), 1))))
+        if step <= 1:
+            return self
+        color = self.color
+        if np.asarray(color).ndim == 2:
+            color = color[::step]
+        return MeshSamples(self.centers[::step],
+                           None if self.normals is None else self.normals[::step], color)
+
+    def render(self, **kwargs):
+        kwargs.setdefault("color", self.color)
+        return render_points(self.centers, normals=self.normals, **kwargs)
+
+
 def render_mesh(mesh, textured=True, **kwargs):
     """ draw a mesh by rendering the centers of its triangles
 
     @param textured: show the colors of the texture, if the mesh carries one
     """
-    if mesh.is_empty:
-        return render_points(np.zeros((0, 3)), **kwargs)
-    centers = mesh.triangle_corners.mean(axis=1)
-    # the averaged vertex normals avoid the speckled look of the raw triangle normals
-    normals = mesh.vertex_normals(smoothing=2)[mesh.faces].mean(axis=1)
-    if textured and mesh.has_texture and ("color" not in kwargs):
-        kwargs["color"] = _texture_colors(mesh)
-    return render_points(centers, normals=normals, **kwargs)
+    samples = MeshSamples.of(mesh, textured=textured)
+    if "color" in kwargs:
+        samples.color = kwargs.pop("color")
+    return samples.render(**kwargs)
 
 
 def _texture_colors(mesh):
