@@ -523,6 +523,35 @@ class TestWholeScan(pycam.Test.PycamTestCase):
 
 
 @requires_numpy
+class TestDarkObject(pycam.Test.PycamTestCase):
+    """ a dark object in front of bright paper - the hardest case for the separation """
+
+    def test_a_dark_object_can_still_be_reconstructed(self):
+        """ the whole body of a dark object used to disappear as a shadow of itself """
+        count = 16
+        intrinsics = CameraIntrinsics.from_fov(240, 320, 50.0)
+        cameras = turntable_cameras(intrinsics, turntable_angles(count), distance=350.0,
+                                    height=200.0, target_z=45.0)
+        shape = synthetic.demo_object(height=90.0, base_radius=30.0)
+        points = synthetic.sample_solid(shape, (-60.0, -60.0, 0.0), (60.0, 60.0, 120.0),
+                                        resolution=60)
+        truth = synthetic.render_masks(cameras, points)
+        # a dark green body (73, 84, 66) on white paper: every channel is darkened by
+        # roughly the same factor, which is what a shadow does as well
+        photos = synthetic.render_photos(truth, object_color=(73, 84, 66),
+                                         background_color=(232, 230, 226), noise=5)
+        silhouette = SilhouetteConfig(method="chroma", refine_edges=False)
+        masks = [extract_mask(photo, config=silhouette) for photo in photos]
+        kept = np.mean([mask.sum() / real.sum() for mask, real in zip(masks, truth)])
+        self.assertGreater(kept, 0.9, "the dark object was taken for a shadow")
+        result = reconstruct_from_masks(cameras, masks, (-65.0, -65.0, 0.0),
+                                        (65.0, 65.0, 130.0),
+                                        config=ReconstructionConfig(resolution=90,
+                                                                    texture=False))
+        self.assertAlmostEqual(result.mesh.size[0], 60.0, delta=6.0)
+        self.assertAlmostEqual(result.mesh.size[2], 90.0, delta=8.0)
+
+
 class TestSession(pycam.Test.PycamTestCase):
 
     def setUp(self):
@@ -718,6 +747,43 @@ class TestDifficultPhotos(pycam.Test.PycamTestCase):
         found = shadow_pixels(image, background)
         self.assertTrue(found[1].all())
         self.assertFalse(found[2].any())
+
+    def test_a_dark_object_is_not_mistaken_for_its_own_shadow(self):
+        """ a dark object darkens all three channels - exactly like a shadow does
+
+        This is what reduced the scan of a dark green fan to its bright center: the
+        whole body of the object was removed as a shadow of itself.
+        """
+        rng = np.random.default_rng(7)
+        paper = (232, 230, 226)
+        for color in ((73, 84, 66), (40, 40, 42), (120, 118, 110)):
+            photo = np.full((240, 240, 3), paper, dtype=np.float32)
+            photo[80:200, 70:150] = color
+            photo += rng.normal(0, 2.0, photo.shape)
+            photo = np.clip(photo, 0, 255).astype(np.uint8)
+            expected = np.zeros((240, 240), dtype=bool)
+            expected[80:200, 70:150] = True
+            mask = extract_mask(photo, config=SilhouetteConfig(method="chroma",
+                                                               refine_edges=False))
+            self.assertGreater(self._agreement(mask, expected), 0.95,
+                               "the object {} was lost".format(color))
+
+    def test_the_shadow_beside_a_dark_object_is_still_removed(self):
+        rng = np.random.default_rng(11)
+        photo = np.full((240, 240, 3), (232, 230, 226), dtype=np.float32)
+        # the shadow falls beside the object: the paper, darkened by the same factor
+        photo[80:200, 150:200] *= 0.62
+        photo[80:200, 70:150] = (73, 84, 66)
+        photo += rng.normal(0, 2.0, photo.shape)
+        photo = np.clip(photo, 0, 255).astype(np.uint8)
+        mask = extract_mask(photo, config=SilhouetteConfig(method="chroma",
+                                                           refine_edges=False))
+        shadow = np.zeros((240, 240), dtype=bool)
+        shadow[80:200, 150:200] = True
+        object_area = np.zeros((240, 240), dtype=bool)
+        object_area[80:200, 70:150] = True
+        self.assertGreater((mask & object_area).sum() / object_area.sum(), 0.95)
+        self.assertLess((mask & shadow).sum() / shadow.sum(), 0.1)
 
     def test_a_bright_corner_does_not_win_against_the_object(self):
         photo, expected = self._scene()

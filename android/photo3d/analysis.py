@@ -96,7 +96,10 @@ def describe_outline(quality):
     if quality.get("touches_border"):
         return _("the marked area reaches the edge of the photo - the background is being "
                  "taken for the object, or the object does not fit into the picture"), False
-    if float(quality.get("fill_ratio", 1.0)) < 0.35:
+    # a solid object fills two thirds of its bounding box (measured on real photos:
+    # 0.66 - 0.70), while a half recognized one - the bright grille of a fan without its
+    # dark body - gets no further than 0.38
+    if float(quality.get("fill_ratio", 1.0)) < 0.5:
         return _("the marked area is scattered instead of being one solid shape - the "
                  "background is not uniform enough"), False
     if float(quality.get("center_offset", 0.0)) > 0.45:

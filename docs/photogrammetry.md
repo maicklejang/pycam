@@ -163,13 +163,18 @@ red outline has to follow the object.  Typical findings:
 | the shadow next to the object is marked as well | light the object more evenly, or move it further away from the background |
 | a bright window, a lamp or the edge of the table is marked | take a reference photo of the empty turntable and pass it as `--background` |
 | the outline is far too big, sometimes the whole photo | the background is not uniform enough; a reference photo helps most |
-| only a part of the object is marked | increase the contrast to the background (a different sheet of paper) |
+| only a part of the object is marked | increase the contrast to the background (a different sheet of paper); a dark object in front of white paper used to be mistaken for its own shadow - raise `shadow_tolerance` only if a shadow still gets in |
 | everything looks right, but the model is still wrong | check `--distance`, `--height` and `--fov`, see below |
 
 The following is done automatically and needs no options: the method is chosen by trying all
 of them on a few photos, the exposure drift between the photos is compensated, shadows are
 removed, the region in the *middle* of the photo is preferred over the biggest one, and
 single photos whose silhouette does not fit to the rest of the series are ignored.
+
+The shadow removal has a limit: a dark object darkens all three color channels in exactly
+the way a shadow does, so the two cannot be told apart pixel by pixel.  A shadow is a fringe
+beside the object, which is why the removal is dropped as soon as it would take away more
+than 40 % of the silhouette (`shadow_limit`) - what it found is then the object itself.
 
 If the silhouettes are fine, the geometry of the setup is wrong.  The three numbers that
 matter are `--distance`, `--height` and `--fov`; they decide the scale and the proportions of

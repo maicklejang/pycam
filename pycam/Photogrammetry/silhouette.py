@@ -56,10 +56,13 @@ class SilhouetteConfig:
 
     def __init__(self, method="auto", threshold=None, open_radius=2, close_radius=3,
                  fill_holes=True, keep_largest=True, min_area_fraction=0.0005,
-                 border_width=8, invert=False, shadow_tolerance=0.18, match_exposure=True,
+                 border_width=8, invert=False, shadow_tolerance=0.18, shadow_limit=0.4,
+                 match_exposure=True,
                  denoise_radius=1, prefer_center=True, refine_edges="auto"):
         """ @param shadow_tolerance: how much a shadow may change the color of the background
             (0 disables the shadow removal)
+        @param shadow_limit: the share of the silhouette that the shadow removal may take
+            away - beyond it the "shadow" is a dark object and is kept
         @param match_exposure: compensate the exposure difference between a photo and the
             reference photo of the empty turntable
         @param denoise_radius: size of the averaging window that hides the sensor noise
@@ -82,6 +85,7 @@ class SilhouetteConfig:
         self.border_width = int(border_width)
         self.invert = bool(invert)
         self.shadow_tolerance = float(shadow_tolerance)
+        self.shadow_limit = float(shadow_limit)
         self.match_exposure = bool(match_exposure)
         self.denoise_radius = int(denoise_radius)
         self.prefer_center = bool(prefer_center)
@@ -93,6 +97,7 @@ class SilhouetteConfig:
                 "fill_holes": self.fill_holes, "keep_largest": self.keep_largest,
                 "min_area_fraction": self.min_area_fraction, "border_width": self.border_width,
                 "invert": self.invert, "shadow_tolerance": self.shadow_tolerance,
+                "shadow_limit": self.shadow_limit,
                 "match_exposure": self.match_exposure, "denoise_radius": self.denoise_radius,
                 "prefer_center": self.prefer_center, "refine_edges": self.refine_edges}
 
@@ -471,18 +476,18 @@ def _mask_from_background(image, background, config):
     distance = difference.max(axis=2) if difference.ndim == 3 else difference
     distance = _box_blur(distance, config.denoise_radius)
     mask = distance > _threshold_for(distance, config.threshold, 10.0)
-    if image.ndim == 3:
-        mask &= ~shadow_pixels(image, background, config.shadow_tolerance)
-    return mask
+    shadow = (shadow_pixels(image, background, config.shadow_tolerance)
+              if image.ndim == 3 else None)
+    return mask, shadow
 
 
 def _mask_from_chroma(image, config):
     reference = background_color(image, config.border_width)
     distance = _box_blur(color_distance(image, reference), config.denoise_radius)
     mask = distance > _threshold_for(distance, config.threshold, 8.0)
-    if np.asarray(image).ndim == 3:
-        mask &= ~shadow_pixels(image, reference, config.shadow_tolerance)
-    return mask
+    shadow = (shadow_pixels(image, reference, config.shadow_tolerance)
+              if np.asarray(image).ndim == 3 else None)
+    return mask, shadow
 
 
 def _mask_from_threshold(image, threshold, border_width):
@@ -569,25 +574,44 @@ def extract_mask(image, background=None, config=None, method=None):
         method = "background" if background is not None else "chroma"
     if (method == "background") and (background is None):
         raise ValueError("the 'background' method requires a reference photo of the empty scene")
+    shadow = None
     if method == "background":
         background = np.asarray(background)
         if background.shape != image.shape:
             raise ValueError("the reference photo ({}) does not match the photo ({})"
                              .format(background.shape, image.shape))
-        mask = _mask_from_background(image, background, config)
+        mask, shadow = _mask_from_background(image, background, config)
     elif method == "chroma":
-        mask = _mask_from_chroma(image, config)
+        mask, shadow = _mask_from_chroma(image, config)
     else:
         mask = _mask_from_threshold(image, config.threshold, config.border_width)
     if config.invert:
         mask = ~mask
-    mask = clean_mask(mask, config)
+        shadow = None
+    mask = _without_the_shadow(mask, shadow, config)
     if config.refine_edges and mask.any():
         # a clean capture is left alone: following the edges costs a little accuracy, which is
         # only worth it when the silhouette does not look like a plausible object yet
         if (config.refine_edges != "auto") or (score_mask(mask) < DOUBTFUL_SCORE):
             mask = clean_mask(refine_mask_edges(image, mask), config)
     return mask
+
+
+def _without_the_shadow(mask, shadow, config):
+    """ clean a raw mask and take the shadow of the object out of it
+
+    A dark object darkens all three color channels in exactly the way a shadow does - a dark
+    green handle in front of white paper is indistinguishable from the shade it casts.  The
+    shadow of an object is a fringe beside it, so when the shadow test wants to take away
+    most of what was found, it has found the object itself and is ignored.
+    """
+    full = clean_mask(mask, config)
+    if (shadow is None) or (not shadow.any()) or (not full.any()):
+        return full
+    lean = clean_mask(mask & ~shadow, config)
+    if lean.sum() < (1.0 - config.shadow_limit) * full.sum():
+        return full
+    return lean
 
 
 def clean_mask(mask, config=None):

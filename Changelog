@@ -15,6 +15,8 @@ Version 0.7.0 - 2017-12-??
    outline is reported after every photo and the model can be saved into a chosen folder
  * Android application: the live image is turned upright and shows the recognized object
    while the phone is being aimed, so a photo can be judged before it is taken
+ * pycam-photo3d: a dark object in front of a bright background keeps its silhouette - the
+   shadow removal used to mistake the object itself for its shadow
  * new Android application ("android/"): the same scanner running on a phone
  * switch to Python3 (removing support for Python2)
  * switch to GTK3 (from GTK2)
