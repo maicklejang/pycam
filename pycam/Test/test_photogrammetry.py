@@ -39,7 +39,7 @@ if np is not None:
                                               vote_tolerance)
     from pycam.Photogrammetry.images import available_backends, save_image
     from pycam.Photogrammetry.mesh import Mesh
-    from pycam.Photogrammetry import pipeline
+    from pycam.Photogrammetry import alignment, pipeline
     from pycam.Photogrammetry.printability import (PrintReport, count_shells, make_printable,
                                                    thin_share)
     from pycam.Photogrammetry.pipeline import (ReconstructionConfig, prepare_masks,
@@ -972,10 +972,11 @@ class TestDifficultPhotos(pycam.Test.PycamTestCase):
         for index, (dx, dy) in zip((3, 11, 18), ((14, 0), (-11, 4), (9, -6))):
             nudged[index] = self._shifted(masks[index], dx, dy)
 
-        def scan(tolerance):
+        def scan(tolerance, align=False):
             result = reconstruct_from_masks(
                 cameras, nudged, (-30.0, -30.0, 0.0), (30.0, 30.0, 100.0),
-                config=ReconstructionConfig(resolution=80, max_missing_views=tolerance))
+                config=ReconstructionConfig(resolution=80, max_missing_views=tolerance,
+                                            align_photos=align))
             return result.mesh.size
 
         strict = scan(0)
@@ -983,6 +984,9 @@ class TestDifficultPhotos(pycam.Test.PycamTestCase):
         self.assertLess(strict[0], 18.0, "the scene is not hard enough for this test")
         self.assertGreater(forgiving[0], 20.0, "the nudged photos still eat the object")
         self.assertLess(forgiving[0], 26.0, "the model grew beyond the object")
+        # putting the photos back onto the turntable repairs even a strict intersection
+        aligned = scan(0, align=True)
+        self.assertGreater(aligned[0], 20.0, "the alignment did not repair the series")
 
     def test_the_tolerance_follows_the_number_of_photos(self):
         self.assertEqual(vote_tolerance(24), 3)
@@ -999,7 +1003,8 @@ class TestDifficultPhotos(pycam.Test.PycamTestCase):
         def scan(tolerance):
             result = reconstruct_from_masks(
                 cameras, masks, (-30.0, -30.0, 0.0), (30.0, 30.0, 100.0),
-                config=ReconstructionConfig(resolution=80, max_missing_views=tolerance))
+                config=ReconstructionConfig(resolution=80, max_missing_views=tolerance,
+                                            align_photos=False))
             return result.mesh.size
 
         strict = scan(0)
@@ -1382,3 +1387,74 @@ class TestPrintability(pycam.Test.PycamTestCase):
         small = PrintReport(mesh, bed=(10.0, 10.0, 10.0))
         self.assertFalse(small.printable)
         self.assertIn("bigger than the printer", " ".join(small.problems()))
+
+
+class TestTurntableAlignment(pycam.Test.PycamTestCase):
+    """ putting the photos of a hand-held scan back onto a turntable """
+
+    def setUp(self):
+        radius, height = 10.0, 80.0
+
+        def contains(points):
+            return ((points[:, 0] ** 2 + points[:, 1] ** 2 < radius ** 2)
+                    & (points[:, 2] > 0) & (points[:, 2] < height))
+
+        points = synthetic.sample_solid(contains, (-radius, -radius, 0.0),
+                                        (radius, radius, height), resolution=90)
+        self.angles = np.linspace(0.0, 360.0, 24, endpoint=False)
+        self.cameras = turntable_cameras(CameraIntrinsics.from_fov(480, 640, 60.0),
+                                         self.angles, 280.0, 160.0, target_z=40.0)
+        self.masks = synthetic.render_masks(self.cameras, points, grow=0)
+        self.low, self.high = (-30.0, -30.0, 0.0), (30.0, 30.0, 100.0)
+
+    def _shaky(self, seed=7, sideways=4.0, updown=18.0):
+        generator = np.random.default_rng(seed)
+        return [alignment.shifted(mask, (round(a), round(b)))
+                for mask, a, b in zip(self.masks,
+                                      generator.normal(0, sideways, len(self.masks)),
+                                      generator.normal(0, updown, len(self.masks)))]
+
+    def _scan(self, masks, align=True):
+        result = reconstruct_from_masks(self.cameras, masks, self.low, self.high,
+                                        config=ReconstructionConfig(resolution=100,
+                                                                    align_photos=align))
+        return np.asarray(result.mesh.size, dtype=float)
+
+    def test_a_steady_series_is_left_alone(self):
+        shifts = alignment.shifts_for(self.masks, self.angles)
+        self.assertLess(np.abs(shifts).max(), 1.5)
+
+    def test_the_angle_of_every_camera_is_recovered(self):
+        """ the camera stands opposite to the turn, which is what the sine wave needs """
+        found = alignment.turntable_azimuths(self.cameras)
+        difference = (found + self.angles + 180.0) % 360.0 - 180.0
+        self.assertLess(np.abs(difference).max(), 1e-6)
+
+    def test_a_wandering_phone_is_put_back(self):
+        shaky = self._shaky()
+        before = self._scan(shaky, align=False)
+        after = self._scan(shaky, align=True)
+        self.assertLess(before[2], 70.0, "the scene is not hard enough for this test")
+        self.assertGreater(after[2], 78.0, "the series was not put back")
+        self.assertLess(after[2], 90.0, "the model grew beyond the object")
+
+    def test_a_steady_series_comes_out_the_same_either_way(self):
+        plain = self._scan(self.masks, align=False)
+        aligned = self._scan(self.masks, align=True)
+        for before, after in zip(plain, aligned):
+            self.assertAlmostEqual(before, after, delta=0.5)
+
+    def test_photos_that_are_not_a_turn_are_left_alone(self):
+        """ the correction is only kept when it explains the photos better """
+        generator = np.random.default_rng(3)
+        nonsense = []
+        for mask in self.masks:
+            blob = np.zeros_like(mask)
+            row = generator.integers(100, 400)
+            column = generator.integers(100, 300)
+            blob[row:row + 60, column:column + 60] = True
+            nonsense.append(blob)
+        warnings = []
+        kept = pipeline.align_to_turntable(self.cameras, nonsense, self.low, self.high,
+                                           warnings)
+        self.assertIs(kept[0], nonsense[0])

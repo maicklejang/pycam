@@ -27,8 +27,9 @@ import os
 import numpy as np
 
 from pycam.errors import InvalidDataError
+from pycam.Photogrammetry.alignment import align_masks, turntable_azimuths
 from pycam.Photogrammetry.camera import turntable_cameras
-from pycam.Photogrammetry.carving import carve, carve_refined
+from pycam.Photogrammetry.carving import carve, carve_refined, vote_tolerance
 from pycam.Photogrammetry.images import load_image, resize_to_max, save_image
 from pycam.Photogrammetry.printability import (PrintReport, make_printable,
                                                thin_share)
@@ -53,7 +54,7 @@ class ReconstructionConfig:
                  field_smoothing=1, mesh_smoothing=2, remove_small_parts=True,
                  object_size=None, center_model=True, debug_directory=None,
                  drop_outlier_views=True, texture=False, texture_config=None, auto_aim=True,
-                 wall_thickness=1.0, true_height=None):
+                 wall_thickness=1.0, true_height=None, align_photos=True):
         """ @param drop_outlier_views: ignore the photos whose silhouette does not fit to the
             rest of the series (a single wrong one ruins the whole model, since the carving
             intersects all of them)
@@ -64,10 +65,13 @@ class ReconstructionConfig:
             is checked against it
         @param true_height: the measured height of the real object (millimetres) - the cap
             that a camera above the object cannot cut off is removed at that height
+        @param align_photos: put every silhouette where a turntable would have put it,
+            when that explains the photos better (see alignment.py)
         """
         self.resolution = int(resolution)
         self.wall_thickness = float(wall_thickness)
         self.true_height = None if true_height is None else float(true_height)
+        self.align_photos = bool(align_photos)
         self.coarse_resolution = int(coarse_resolution)
         self.max_image_size = None if max_image_size is None else int(max_image_size)
         self.silhouette = silhouette or SilhouetteConfig()
@@ -332,21 +336,18 @@ def _write_debug_report(directory, method, qualities, warnings):
         out_file.write("\n".join(lines) + "\n")
 
 
-def hull_coverage(grid, cameras, masks):
-    """ how much of every silhouette is explained by the carved volume (0 .. 1)
-
-    The carved volume always projects *into* the silhouettes, never beyond them.  How much of
-    them it fills is therefore a measure for the agreement between the assumed capture setup
-    and the photos.
-    """
+def coverage_per_view(grid, cameras, masks):
+    """ how much of every single silhouette is explained by the carved volume """
     from pycam.Photogrammetry.silhouette import close_mask, dilate, fill_holes
     if grid.count == 0:
-        return 0.0
+        return [0.0] * len(masks)
     points = grid.centers(np.flatnonzero(grid.occupancy.reshape(-1)))
+    middle = points.mean(axis=0)
     ratios = []
     for camera, mask in zip(cameras, masks):
         area = float(mask.sum())
         if area <= 0:
+            ratios.append(0.0)
             continue
         pixels, depth = camera.project(points)
         columns = np.floor(pixels[:, 0]).astype(np.int64)
@@ -356,10 +357,22 @@ def hull_coverage(grid, cameras, masks):
         projected = np.zeros(mask.shape, dtype=bool)
         projected[rows[visible], columns[visible]] = True
         # one voxel covers several pixels - close the gaps between their centers
-        distance = max(float(np.linalg.norm(camera.center - points.mean(axis=0))), 1e-6)
+        distance = max(float(np.linalg.norm(camera.center - middle)), 1e-6)
         radius = int(np.ceil(float(grid.spacing.max()) * camera.intrinsics.fx / distance))
         projected = fill_holes(close_mask(dilate(projected, max(radius, 1)), 1))
         ratios.append(float((projected & mask).sum()) / area)
+    return ratios
+
+
+def hull_coverage(grid, cameras, masks):
+    """ how much of every silhouette is explained by the carved volume (0 .. 1)
+
+    The carved volume always projects *into* the silhouettes, never beyond them.  How much of
+    them it fills is therefore a measure for the agreement between the assumed capture setup
+    and the photos.
+    """
+    ratios = [value for value, mask in zip(coverage_per_view(grid, cameras, masks), masks)
+              if mask.sum() > 0]
     return float(np.mean(ratios)) if ratios else 0.0
 
 
@@ -479,6 +492,8 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
     shapes = {mask.shape for mask in masks}
     if len(shapes) > 1:
         raise InvalidDataError("all silhouettes must have the same size: {}".format(shapes))
+    if config.align_photos:
+        masks = align_to_turntable(cameras, masks, low, high, warnings)
     _report(progress, "carving the volume", 0.35)
 
     def carving_progress(message, ratio):
@@ -546,6 +561,39 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
     statistics = {"voxels": grid.count, "voxel_size": float(grid.spacing.max()),
                   "triangles": len(mesh.faces), "views": len(cameras), "thin_share": thin}
     return ReconstructionResult(mesh, grid, cameras, masks, warnings, statistics)
+
+
+def _coverage_of(cameras, masks, low, high, resolution=44):
+    """ how well a carving from these silhouettes explains them again """
+    grid = carve(cameras, masks, low, high, resolution=resolution,
+                 max_missing_views=vote_tolerance(len(cameras)))
+    if grid.count == 0:
+        return 0.0
+    return hull_coverage(grid, cameras, masks)
+
+
+def align_to_turntable(cameras, masks, low, high, warnings):
+    """ move the silhouettes to where a turntable would have put them, if that helps
+
+    The photos of a scan by hand do not fit a turntable: the object is nudged while it is
+    turned and the phone is held a little higher than before.  The carving intersects all
+    of them, so it cuts into the object everywhere they disagree.  Where the correction
+    explains the photos better than the originals do, it is kept - otherwise the photos
+    were not a turntable series at all and are left alone.
+
+    @returns: the silhouettes to carve from
+    """
+    aligned, correction = align_masks(masks, turntable_azimuths(cameras))
+    if correction < 1.0:
+        return masks
+    before = _coverage_of(cameras, masks, low, high)
+    after = _coverage_of(cameras, aligned, low, high)
+    if after <= before + 0.01:
+        return masks
+    warnings.append("moved the photos by up to {:.0f} pixels onto the turntable, which "
+                    "explains {:.0f} % of the silhouettes instead of {:.0f} %"
+                    .format(correction, 100 * after, 100 * before))
+    return aligned
 
 
 def _check_volume_usage(grid):

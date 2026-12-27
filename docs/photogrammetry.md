@@ -216,6 +216,34 @@ turntable the camera does not move, so the top and the bottom of the object stay
 height in every photo; when they do not, the object was pushed or the phone was moved, and
 no tolerance makes up for that.
 
+## Photos that were not taken on a turntable
+
+The reconstruction assumes a camera that stands still while the object turns.  A scan by
+hand is not that: the object is nudged while it is turned and the phone is held a little
+higher than before.  Since the carving intersects all the photos, a photo in which the
+object sits somewhere else cuts into the model.
+
+The photos are therefore put back where a turntable would have put them.  The camera does
+not move on a turntable, so the object touches the table at the same row in every photo,
+and the middle of its silhouette follows a sine wave of the turntable angle - an object
+that does not sit exactly on the axis swings from side to side as it is turned, and that
+is all it may do.  Everything on top of that is the object being pushed around, and
+shifting the silhouette back by it says no more than that the object stood somewhere else
+for that photo.  The correction is kept only when the carving then explains the
+silhouettes better than the original photos do.
+
+Measured on a rendered glue stick of 20 x 20 x 80 mm, photographed by a shaky hand:
+19 x 21 x 62 mm before, 22 x 21 x 84 mm after, with the share of the silhouettes that the
+carving explains rising from 71 % to 100 %.  A steady series comes out the same either
+way, and photos that are not a turn at all are left alone.
+
+The angle of each photo is a different matter.  Turning the object in uneven steps was
+measured to cost almost nothing: on a flat plate of 56 x 12 x 70 mm, turns that were off
+by 6 degrees gave 58.6 x 21.0 mm where the true angles gave 58.8 x 19.9 mm.  Searching for
+the real angles afterwards made the estimate worse rather than better, so the
+reconstruction does not try.  Turn the object roughly evenly, but do not fuss over it -
+keeping it in the same spot is what matters.
+
 ## The height of the model, and how to get it right
 
 Photos taken from a single height cannot cut the top off an object.  A camera that looks

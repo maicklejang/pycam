@@ -209,6 +209,9 @@ WARNINGS = (
      r"places$",
      "모델의 {}%가 {} mm보다 얇습니다 - 프린터가 만들 수 없는 부분입니다"),
     (r"^made the model printable: (.*)$", "출력용으로 보정했습니다: {}"),
+    (r"^moved the photos by up to (\d+) pixels onto the turntable, which explains (\d+) % "
+     r"of the silhouettes instead of (\d+) %$",
+     "사진을 최대 {}픽셀 옮겨 회전대 기준으로 맞췄습니다 - 윤곽 설명률 {}% (이전 {}%)"),
     (r"^the model uses only (\d+) % of the search volume \(it measures (.*)\) - entering "
      r"the real size of the object makes the model much finer$",
      "모델이 탐색 영역의 {}% 만 사용합니다 (크기 {}) - 물체의 실제 크기를 입력하면 "

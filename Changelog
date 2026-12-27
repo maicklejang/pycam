@@ -30,6 +30,8 @@ Version 0.7.0 - 2017-12-??
    no longer complains about a setup that the user cannot change
  * Android application: the shared folders of the phone are only offered when a file can
    really be created in them, and the finished model is handed to Android otherwise
+ * pycam-photo3d: the photos of a hand-held scan are put back where a turntable would have
+   put them, which keeps a wandering phone from eating the model
  * pycam-photo3d: the model is checked for printing - closed surface, one piece, material
    and the places that are thinner than a printer can make (--wall)
  * pycam-photo3d: the measured height of the object cuts off the cap that a camera above

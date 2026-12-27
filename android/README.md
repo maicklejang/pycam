@@ -58,8 +58,14 @@ before it is shown.
 
 Turn the object, not the phone, and do not push the object sideways while you turn it.  The
 carving intersects all the photos, so a photo in which the object sits somewhere else cuts
-into the model.  A tolerance now absorbs a few such photos, and the result screen says how
-much the object moved when it was too much to absorb.
+into the model.  A tolerance absorbs a few such photos, the rest are moved back to where a
+turntable would have put them, and the result screen says how much had to be corrected.  A
+hand-held scan of a glue stick went from 19 x 21 x 62 mm to 22 x 21 x 84 mm that way (the
+object is 20 x 20 x 80).
+
+The steps between the photos do not have to be exact.  Turns that were off by 6 degrees
+changed a measured model by less than half a millimetre, so turn the object roughly evenly
+and spend the care on keeping it in the same spot instead.
 
 The result screen offers the places that the model can be written to: the folder of the
 scan, the folder of all scans and the Downloads folder of the phone.  A shared folder is
