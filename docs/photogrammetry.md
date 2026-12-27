@@ -214,6 +214,31 @@ turntable the camera does not move, so the top and the bottom of the object stay
 height in every photo; when they do not, the object was pushed or the phone was moved, and
 no tolerance makes up for that.
 
+## People and faces
+
+The method cannot do them, and no setting changes that.  A silhouette carving keeps every
+point that lies inside the outline of every photo, so a dent that never shows up on an
+outline is invisible to it - and a face is mostly dents.  Measured on a rendered head of
+144 x 182 x 190 mm, photographed from 24 sides:
+
+![a rendered head beside its scan](img/photogrammetry-head-scan.png)
+
+| | the real head | the scan |
+| --- | --- | --- |
+| size | 144 x 182 x 190 mm | 156 x 186 x 196 mm |
+| the tip of the nose | y = -92 mm | y = -93.2 mm |
+| the eye socket | y = -56 mm | y = -82.6 mm |
+| the depth of that socket | 12 mm | 4.3 mm |
+
+The outline and everything that sticks out come back within a millimetre; the eye sockets
+and the hollow under the chin are filled in.  A whole person adds a second limit: at 1.8 m
+and the finest setting one voxel is 10 mm, which is wider than a finger.  A person also has
+to stand still for the whole series.
+
+Faces need a method that matches points between the photos (structure from motion) or a
+depth camera.  A texture makes a scanned head *look* like a face, since the colors of the
+photos are painted onto the surface, but the surface underneath stays an egg.
+
 A flat object needs a low camera.  The thickness of an object can only be seen from the
 side: with the phone 7 degrees above a 35 mm thick object the model comes out as 38 mm,
 at 28 degrees it is already 55 mm.  Stand the phone at about the height of the object.
