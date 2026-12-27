@@ -47,7 +47,7 @@ class ReconstructionConfig:
     """ all tunable parameters of the reconstruction """
 
     def __init__(self, resolution=160, coarse_resolution=48, max_image_size=900,
-                 silhouette=None, max_missing_views=0, outside_is_background=True,
+                 silhouette=None, max_missing_views=0, outside_is_background="auto",
                  field_smoothing=1, mesh_smoothing=2, remove_small_parts=True,
                  object_size=None, center_model=True, debug_directory=None,
                  drop_outlier_views=True, texture=False, texture_config=None, auto_aim=True):
@@ -63,7 +63,9 @@ class ReconstructionConfig:
         self.max_image_size = None if max_image_size is None else int(max_image_size)
         self.silhouette = silhouette or SilhouetteConfig()
         self.max_missing_views = int(max_missing_views)
-        self.outside_is_background = bool(outside_is_background)
+        # "auto" lets every photo decide for itself (see judge_outside_per_view)
+        self.outside_is_background = ("auto" if outside_is_background == "auto"
+                                      else bool(outside_is_background))
         self.field_smoothing = int(field_smoothing)
         self.mesh_smoothing = int(mesh_smoothing)
         self.remove_small_parts = bool(remove_small_parts)

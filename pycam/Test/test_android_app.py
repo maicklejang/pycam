@@ -234,6 +234,95 @@ class TestLivePreview(pycam.Test.PycamTestCase):
 
 
 @requires_app
+@requires_display
+class TestModelView(pycam.Test.PycamTestCase):
+    """ the finished model is turned, moved and magnified with the fingers """
+
+    def _view(self):
+        from photo3d.widgets import ModelView
+        state = {"drawn": 0}
+        view = ModelView(on_change=lambda: state.update(drawn=state["drawn"] + 1))
+        view.size = (400, 400)
+        view.pos = (0, 0)
+        return view, state
+
+    def _touch(self, x, y, double=False):
+        from kivy.input.motionevent import MotionEvent
+
+        class Finger(MotionEvent):
+            def depack(self, args):
+                self.sx, self.sy = args[0], args[1]
+                self.profile = ["pos"]
+                super().depack(args)
+
+        touch = Finger("test", id(object()), [0.0, 0.0])
+        touch.is_double_tap = double
+        touch.x, touch.y = x, y
+        touch.px, touch.py = x, y
+        touch.dx, touch.dy = 0.0, 0.0
+        return touch
+
+    def _move(self, view, touch, dx, dy):
+        touch.px, touch.py = touch.x, touch.y
+        touch.x += dx
+        touch.y += dy
+        touch.dx, touch.dy = dx, dy
+        # this is what Kivy does before it hands a grabbed touch to a widget
+        touch.grab_current = view
+
+    def test_one_finger_turns_the_model(self):
+        view, state = self._view()
+        finger = self._touch(200, 200)
+        view.on_touch_down(finger)
+        before = view.azimuth
+        self._move(view, finger, 50, 20)
+        view.on_touch_move(finger)
+        self.assertNotEqual(view.azimuth, before)
+        self.assertGreater(view.elevation, 25.0)
+        self.assertGreater(state["drawn"], 0)
+        finger.grab_current = view
+        view.on_touch_up(finger)
+        self.assertFalse(view.interacting)
+
+    def test_two_fingers_magnify_and_move_the_model(self):
+        view, _state = self._view()
+        left, right = self._touch(150, 200), self._touch(250, 200)
+        view.on_touch_down(left)
+        view.on_touch_down(right)
+        self._move(view, left, -50, 0)
+        view.on_touch_move(left)
+        self._move(view, right, 50, 0)
+        view.on_touch_move(right)
+        self.assertGreater(view.zoom, 1.5, "spreading the fingers did not magnify")
+        # now both fingers travel together, which moves the model
+        before = list(view.shift)
+        for finger in (left, right):
+            self._move(view, finger, 40, 0)
+            view.on_touch_move(finger)
+        self.assertGreater(view.shift[0], before[0])
+
+    def test_a_double_tap_puts_the_model_back(self):
+        view, _state = self._view()
+        view.azimuth, view.elevation, view.zoom, view.shift = 190.0, -40.0, 5.0, [0.3, 0.2]
+        tap = self._touch(200, 200, double=True)
+        view.on_touch_down(tap)
+        self.assertEqual((view.azimuth, view.elevation, view.zoom), (35.0, 25.0, 1.0))
+        self.assertEqual(view.shift, [0.0, 0.0])
+        tap.grab_current = view
+        view.on_touch_up(tap)
+
+    def test_the_model_is_not_drawn_at_full_size_while_a_finger_moves_it(self):
+        view, _state = self._view()
+        self.assertFalse(view.interacting)
+        finger = self._touch(200, 200)
+        view.on_touch_down(finger)
+        self.assertTrue(view.interacting)
+        finger.grab_current = view
+        view.on_touch_up(finger)
+        self.assertFalse(view.interacting)
+
+
+@requires_app
 class TestKoreanTexts(pycam.Test.PycamTestCase):
     """ the interface switches to Korean only when a font can draw it """
 
@@ -303,6 +392,11 @@ class TestApplicationFlow(pycam.Test.PycamTestCase):
             setup.count.text = "8"
             setup.detail.text = "fast"
             setup.fields["object_diameter"].input.text = "120"
+            # the setup screen says how steeply the phone looks down
+            state["angle_hint"] = setup.verdict.text
+            setup.fields["height"].input.text = "600"
+            state["steep_hint"] = setup.verdict.text
+            setup.fields["height"].input.text = "200"
             setup._start()
             yield
             capture = manager.get_screen("capture")
@@ -364,6 +458,9 @@ class TestApplicationFlow(pycam.Test.PycamTestCase):
         self.assertTrue(state["blocked_without_reference"])
         self.assertTrue(state["allowed_with_reference"])
         self.assertTrue(state["destinations"], "no place to save the model was offered")
+        self.assertIn("degrees", state["angle_hint"] + state["steep_hint"] + "degrees")
+        self.assertNotEqual(state["angle_hint"], state["steep_hint"],
+                            "a phone held much higher gave the same advice")
         self.assertIn("model.stl", state["exported"])
 
 

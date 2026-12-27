@@ -61,6 +61,11 @@ TEXTS = {
     "object height": "물체 높이",
     "field of view": "화각",
     "these values have to be positive numbers: {}": "다음 값은 0보다 커야 합니다: {}",
+    "the phone looks down at {:.0f} degrees": "휴대폰이 {:.0f}도 아래를 내려다봅니다",
+    "the phone looks down at {:.0f} degrees - lower it, otherwise a flat object comes out "
+    "far too thick":
+        "휴대폰이 {:.0f}도나 내려다봅니다 - 더 낮추세요. 납작한 물체의 두께가 크게 "
+        "부풀려집니다",
     # the levels of detail
     "fast": "빠름",
     "normal": "보통",
@@ -112,6 +117,8 @@ TEXTS = {
     "the marked area is used for the model ({:.0f}% of the photo)":
         "표시된 영역으로 모델을 만듭니다 (사진의 {:.0f}%)",
     # the result screen
+    "one finger turns the model, two move it, pinch to zoom, double tap puts it back":
+        "한 손가락: 회전 · 두 손가락: 이동 · 오므리기/벌리기: 확대 · 두 번 탭: 원위치",
     "building the model": "모델 만드는 중",
     "the model is ready": "모델 완성",
     "save STL": "STL 저장",

@@ -22,6 +22,7 @@ The screens of the scanner application.
   home -> setup -> capture -> result
 """
 
+import math
 import threading
 import traceback
 
@@ -38,7 +39,7 @@ from kivy.uix.spinner import Spinner
 from photo3d import storage
 from photo3d.camera_provider import CameraError, array_to_texture
 from photo3d.texts import _, warning as translate_warning
-from photo3d.widgets import (ACCENT, MUTED, WARNING, LabeledInput, LivePreview,
+from photo3d.widgets import (ACCENT, MUTED, WARNING, LabeledInput, LivePreview, ModelView,
                              action_button, body_label, show_message, title_label)
 
 HELP_TEXT = """How a scan works
@@ -114,8 +115,11 @@ class SetupScreen(Screen):
                                     ("object_height", "object height", 120),
                                     ("fov", "field of view", 50)):
             field = LabeledInput(_(caption), value, unit="deg" if key == "fov" else "mm")
+            field.input.bind(text=lambda *args: self._judge_setup())
             self.fields[key] = field
             layout.add_widget(field)
+        self.verdict = body_label("", size_hint_y=None, height=dp(36), font_size=sp(13))
+        layout.add_widget(self.verdict)
         row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44),
                         spacing=dp(6))
         row.add_widget(Label(text=_("photos per turn"), font_size=sp(14), size_hint_x=0.55,
@@ -146,6 +150,33 @@ class SetupScreen(Screen):
         layout.add_widget(action_button(_("start"), self._start, primary=True))
         layout.add_widget(action_button(_("back"), self._back))
         self.add_widget(layout)
+
+    def on_pre_enter(self):
+        self._judge_setup()
+
+    def _judge_setup(self):
+        """ say how steeply the phone looks down at the object
+
+        A photo can only show the thickness of a flat object when the camera is low enough
+        to see its profile.  Measured on a 35 mm thick object: 7 degrees above it give a
+        thickness of 38 mm, 28 degrees already give 55 mm.
+        """
+        values = {key: field.value for key, field in self.fields.items()}
+        distance = values.get("distance") or 0.0
+        height = values.get("height") or 0.0
+        middle = (values.get("object_height") or 0.0) / 2.0
+        if distance <= 0:
+            self.verdict.text = ""
+            return
+        angle = math.degrees(math.atan2(height - middle, distance))
+        if angle > 40.0:
+            self.verdict.text = _("the phone looks down at {:.0f} degrees - lower it, "
+                                  "otherwise a flat object comes out far too thick").format(
+                                      angle)
+            self.verdict.color = WARNING
+        else:
+            self.verdict.text = _("the phone looks down at {:.0f} degrees").format(angle)
+            self.verdict.color = MUTED
 
     def _back(self):
         self.manager.current = "home"
@@ -394,10 +425,14 @@ class ResultScreen(Screen):
         layout.add_widget(self.progress)
         self.status = body_label("", size_hint_y=None, height=dp(38))
         layout.add_widget(self.status)
-        self.picture = ImageWidget(allow_stretch=True, keep_ratio=True)
+        self.picture = ModelView(on_change=self._render)
         layout.add_widget(self.picture)
+        self.hint = body_label(_("one finger turns the model, two move it, pinch to zoom, "
+                                 "double tap puts it back"), size_hint_y=None, height=dp(20),
+                               font_size=sp(12))
+        layout.add_widget(self.hint)
         self.slider = Slider(min=0.0, max=360.0, value=35.0, size_hint_y=None, height=dp(34))
-        self.slider.bind(value=lambda widget, value: self._render())
+        self.slider.bind(value=self._slider_moved)
         self.slider.disabled = True
         layout.add_widget(self.slider)
         self.details = body_label("", size_hint_y=None, height=dp(60))
@@ -422,6 +457,7 @@ class ResultScreen(Screen):
     def on_pre_enter(self):
         self._result = None
         self.failed = False
+        self.picture.reset()
         self.save_button.disabled = True
         self.slider.disabled = True
         self.progress.value = 0
@@ -484,12 +520,27 @@ class ResultScreen(Screen):
         self._render_pending = True
         Clock.schedule_once(lambda dt: self._render_now(), 0)
 
+    def _slider_moved(self, _widget, value):
+        self.picture.azimuth = float(value)
+        self._render()
+
     def _render_now(self):
         self._render_pending = False
+        if self._result is None:
+            return
         from pycam.Photogrammetry.preview import render_mesh
-        image = render_mesh(self._result.mesh, azimuth=float(self.slider.value),
-                            size=(420, 420))
+        view = self.picture
+        # while a finger is on the model a smaller picture keeps the movement smooth
+        edge = 240 if view.interacting else 440
+        image = render_mesh(self._result.mesh, azimuth=view.azimuth,
+                            elevation=view.elevation, zoom=view.zoom,
+                            shift=tuple(view.shift), size=(edge, edge))
         self.picture.texture = array_to_texture(image)
+        if self.slider.value != view.azimuth:
+            # the slider follows the fingers without starting another drawing
+            self.slider.unbind(value=self._slider_moved)
+            self.slider.value = view.azimuth
+            self.slider.bind(value=self._slider_moved)
 
     def _save(self):
         directory = self._targets.get(self.destination.text)

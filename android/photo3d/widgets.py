@@ -20,6 +20,8 @@ along with PyCAM.  If not, see <http://www.gnu.org/licenses/>.
 A few small building blocks for the user interface of the scanner application.
 """
 
+import math
+
 from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -166,3 +168,76 @@ class LivePreview(ImageWidget):
         self._mask = mask
         if self.on_verdict is not None:
             self.on_verdict(*describe_outline(quality))
+
+
+class ModelView(ImageWidget):
+    """ the finished model, turned, moved and magnified with the fingers
+
+    One finger turns the model, two fingers move it, and the distance between two fingers
+    magnifies it.  A double tap puts it back into its starting position.
+    """
+
+    MIN_ZOOM = 0.4
+    MAX_ZOOM = 12.0
+
+    def __init__(self, on_change=None, **kwargs):
+        kwargs.setdefault("allow_stretch", True)
+        kwargs.setdefault("keep_ratio", True)
+        super().__init__(**kwargs)
+        self.on_change = on_change
+        self.azimuth = 35.0
+        self.elevation = 25.0
+        self.zoom = 1.0
+        self.shift = [0.0, 0.0]
+        self.interacting = False
+        self._touches = []
+
+    def reset(self):
+        self.azimuth, self.elevation = 35.0, 25.0
+        self.zoom, self.shift = 1.0, [0.0, 0.0]
+        self._changed()
+
+    def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos):
+            return False
+        touch.grab(self)
+        self._touches.append(touch)
+        self.interacting = True
+        if touch.is_double_tap:
+            self.reset()
+        return True
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is not self:
+            return False
+        touch.ungrab(self)
+        if touch in self._touches:
+            self._touches.remove(touch)
+        if not self._touches:
+            # the gesture is over: the picture may be drawn in full quality again
+            self.interacting = False
+            self._changed()
+        return True
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is not self:
+            return False
+        if len(self._touches) < 2:
+            self.azimuth = (self.azimuth - touch.dx * 0.4) % 360.0
+            self.elevation = max(-85.0, min(85.0, self.elevation + touch.dy * 0.3))
+        else:
+            first, second = self._touches[0], self._touches[1]
+            now = math.hypot(first.x - second.x, first.y - second.y)
+            before = math.hypot(first.px - second.px, first.py - second.py)
+            if before > 1.0 and now > 1.0:
+                self.zoom = max(self.MIN_ZOOM, min(self.MAX_ZOOM, self.zoom * now / before))
+            # both fingers move the model along with them
+            if self.width > 0 and self.height > 0:
+                self.shift[0] += 0.5 * touch.dx / float(self.width)
+                self.shift[1] += 0.5 * touch.dy / float(self.height)
+        self._changed()
+        return True
+
+    def _changed(self):
+        if self.on_change is not None:
+            self.on_change()

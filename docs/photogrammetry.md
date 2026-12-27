@@ -163,6 +163,7 @@ red outline has to follow the object.  Typical findings:
 | the shadow next to the object is marked as well | light the object more evenly, or move it further away from the background |
 | a bright window, a lamp or the edge of the table is marked | take a reference photo of the empty turntable and pass it as `--background` |
 | the outline is far too big, sometimes the whole photo | the background is not uniform enough; a reference photo helps most |
+| the outline runs into the edge of the photo | move the phone further away - a photo can only carve where it looks, so the model keeps whatever lies beyond its frame |
 | only a part of the object is marked | increase the contrast to the background (a different sheet of paper); a dark object in front of white paper used to be mistaken for its own shadow - raise `shadow_tolerance` only if a shadow still gets in |
 | everything looks right, but the model is still wrong | check `--distance`, `--height` and `--fov`, see below |
 
@@ -170,6 +171,18 @@ The following is done automatically and needs no options: the method is chosen b
 of them on a few photos, the exposure drift between the photos is compensated, shadows are
 removed, the region in the *middle* of the photo is preferred over the biggest one, and
 single photos whose silhouette does not fit to the rest of the series are ignored.
+
+A photo only states that there is no object where it *looks*.  As long as the silhouette
+keeps a distance to the edge, the object clearly ends inside the picture; once it runs into
+the edge, the object continues outside and this photo must not carve there.  That is decided
+per photo (`outside_is_background="auto"`).  Measured on a flat object that leaves the frame
+in 14 of 16 photos: the old rule cut the model down to 78 % of the object, the new one keeps
+93 %.  Photos that show the whole object give exactly the same model as before.
+`--allow-cropped-photos` switches the carving outside of every frame off by hand.
+
+A flat object needs a low camera.  The thickness of an object can only be seen from the
+side: with the phone 7 degrees above a 35 mm thick object the model comes out as 38 mm,
+at 28 degrees it is already 55 mm.  Stand the phone at about the height of the object.
 
 The shadow removal has a limit: a dark object darkens all three color channels in exactly
 the way a shadow does, so the two cannot be told apart pixel by pixel.  A shadow is a fringe

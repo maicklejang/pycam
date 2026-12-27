@@ -10,7 +10,7 @@ the phone.
 | home | start a new scan or try the app without a camera |
 | setup | distance and height of the phone, size of the object, number of photos, detail |
 | capture | live image with the recognized object marked, reference photo, one button per photo |
-| result | progress, rotatable preview of the model, where to save it, export as STL |
+| result | progress, preview of the model (one finger turns it, two move it, pinch magnifies, double tap resets), where to save it, export as STL |
 
 The interface speaks Korean when the phone has a font that can draw Hangul - that is the
 case on every Korean phone and on most others.  Without such a font the application stays

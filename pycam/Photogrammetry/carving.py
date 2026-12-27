@@ -118,10 +118,39 @@ class VoxelGrid:
         return self.occupancy.astype(np.float32)
 
 
+def mask_touches_border(mask):
+    """ does the silhouette run into the edge of the photo? """
+    mask = np.asarray(mask, dtype=bool)
+    if mask.size == 0:
+        return False
+    return bool(mask[0].any() or mask[-1].any() or mask[:, 0].any() or mask[:, -1].any())
+
+
+def judge_outside_per_view(masks, outside_is_background="auto"):
+    """ decide for every photo whether it may carve away what lies beside it
+
+    A photo can only state that there is no object where it *looks*.  As long as the
+    silhouette keeps a distance to the edge, the object clearly ends inside the picture and
+    everything outside of it is background.  Once the silhouette runs into the edge, the
+    object continues beyond the picture and this photo must not carve there - otherwise the
+    model is cut off at the frame of the worst photo of the series.
+    """
+    if outside_is_background == "auto":
+        return [not mask_touches_border(mask) for mask in masks]
+    return [bool(outside_is_background)] * len(masks)
+
+
 def _sample_masks(cameras, masks, points, outside_is_background=True):
-    """ return for every point the number of silhouettes that contain it """
+    """ return for every point the number of silhouettes that contain it
+
+    @param outside_is_background: a flag for all photos or one flag per photo
+    """
     votes = np.zeros(len(points), dtype=np.int32)
-    for camera, mask in zip(cameras, masks):
+    if isinstance(outside_is_background, (list, tuple)):
+        judges = list(outside_is_background)
+    else:
+        judges = [outside_is_background] * len(masks)
+    for judge, (camera, mask) in zip(judges, zip(cameras, masks)):
         pixels, depth = camera.project(points)
         columns = np.floor(pixels[:, 0]).astype(np.int64)
         rows = np.floor(pixels[:, 1]).astype(np.int64)
@@ -131,7 +160,7 @@ def _sample_masks(cameras, masks, points, outside_is_background=True):
         hit = np.zeros(len(points), dtype=bool)
         if visible.any():
             hit[visible] = mask[rows[visible], columns[visible]]
-        if not outside_is_background:
+        if not judge:
             # points outside of the image are not judged by this camera
             hit |= ~visible
         votes += hit
@@ -149,8 +178,9 @@ def carve(cameras, masks, low, high, resolution=140, max_missing_views=0,
     @param resolution: the number of voxels along the longest axis
     @param max_missing_views: how many photos may disagree before a voxel is removed (increase
         this if some of the silhouettes are unreliable)
-    @param outside_is_background: treat the area outside of a photo as background (disable this
-        if the object does not fit into every photo)
+    @param outside_is_background: treat the area outside of a photo as background.  "auto"
+        decides that per photo: a silhouette that runs into the edge of its photo does not
+        carve beyond it, since the object continues outside of the picture.
     @param progress: an optional callable receiving a message and a completion ratio
     @returns: a VoxelGrid
     """
@@ -158,15 +188,16 @@ def carve(cameras, masks, low, high, resolution=140, max_missing_views=0,
     masks = [np.asarray(mask, dtype=bool) for mask in masks]
     if not cameras:
         raise ValueError("at least one camera is required for carving")
+    judges = judge_outside_per_view(masks, outside_is_background)
     if len(cameras) != len(masks):
         raise ValueError("the number of cameras ({}) and masks ({}) must be equal"
                          .format(len(cameras), len(masks)))
     grid = VoxelGrid.from_bounds(low, high, resolution)
     max_missing_views = min(int(max_missing_views), len(cameras) - 1)
     if max_missing_views <= 0:
-        _carve_strict(grid, cameras, masks, outside_is_background, progress)
+        _carve_strict(grid, cameras, masks, judges, progress)
     else:
-        _carve_with_votes(grid, cameras, masks, max_missing_views, outside_is_background,
+        _carve_with_votes(grid, cameras, masks, max_missing_views, judges,
                           progress)
     return grid
 
@@ -178,6 +209,8 @@ def _carve_strict(grid, cameras, masks, outside_is_background, progress):
     cheaper than the previous one.
     """
     flat = grid.occupancy.reshape(-1)
+    judges = (list(outside_is_background) if isinstance(outside_is_background, (list, tuple))
+              else [outside_is_background] * len(masks))
     for index, (camera, mask) in enumerate(zip(cameras, masks)):
         remaining = np.nonzero(flat)[0]
         if len(remaining) == 0:
@@ -185,7 +218,7 @@ def _carve_strict(grid, cameras, masks, outside_is_background, progress):
         for start in range(0, len(remaining), _CHUNK_SIZE):
             chunk = remaining[start:start + _CHUNK_SIZE]
             votes = _sample_masks([camera], [mask], grid.centers(chunk),
-                                  outside_is_background=outside_is_background)
+                                  outside_is_background=[judges[index]])
             flat[chunk[votes == 0]] = False
         if progress is not None:
             progress("carving view {}/{}".format(index + 1, len(cameras)),

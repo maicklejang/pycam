@@ -92,7 +92,9 @@ def _add_reconstruction_arguments(parser):
     group.add_argument("--keep-position", action="store_true",
                        help="do not move the result onto the center of the X/Y plane")
     group.add_argument("--allow-cropped-photos", action="store_true",
-                       help="the object may extend beyond the border of the photos")
+                       help="never carve beyond the border of a photo (this is decided per "
+                            "photo by default: a silhouette that runs into the edge does "
+                            "not carve outside of its picture)")
     group.add_argument("--no-auto-aim", action="store_true",
                        help="do not determine the height that the camera is aimed at from the "
                             "photos")
@@ -145,7 +147,8 @@ def _get_config(args):
                                 max_image_size=args.max_image_size,
                                 silhouette=silhouette,
                                 max_missing_views=args.max_missing_views,
-                                outside_is_background=not args.allow_cropped_photos,
+                                outside_is_background=(False if args.allow_cropped_photos
+                                                       else "auto"),
                                 mesh_smoothing=args.smoothing,
                                 object_size=args.object_size,
                                 center_model=not args.keep_position,

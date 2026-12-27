@@ -49,13 +49,16 @@ def _view_matrix(azimuth, elevation):
 
 
 def render_points(points, normals=None, azimuth=35.0, elevation=25.0, size=(420, 420),
-                  point_size=None, background=BACKGROUND_COLOR, color=OBJECT_COLOR):
+                  point_size=None, background=BACKGROUND_COLOR, color=OBJECT_COLOR,
+                  zoom=1.0, shift=(0.0, 0.0)):
     """ draw a point cloud with a depth buffer and simple shading
 
     @param points: the coordinates to be drawn (shape: N x 3)
     @param normals: optional surface normals used for shading (shape: N x 3)
     @param point_size: the size of a single sample in pixels (default: automatic)
     @param color: one color for the whole model, or one per point (shape: N x 3)
+    @param zoom: 1.0 fits the model into the picture, larger values enlarge it
+    @param shift: moves the model, measured in widths and heights of the picture
     @returns: an RGB array of bytes
     """
     width, height = int(size[0]), int(size[1])
@@ -84,12 +87,29 @@ def render_points(points, normals=None, azimuth=35.0, elevation=25.0, size=(420,
     if span < 1e-9:
         return image
     if point_size is None:
-        # sparse point clouds need bigger dots in order to cover the surface
-        point_size = 1 if len(points) > 0.7 * width * height else 2
-    scale = 0.85 * min(width, height) / span
-    columns = np.clip((local[:, 0] * scale + width / 2).astype(int), 0, width - 1)
-    rows = np.clip((local[:, 1] * scale + height / 2).astype(int), 0, height - 1)
+        # sparse point clouds need bigger dots in order to cover the surface - and a
+        # magnified model needs them as well, since its samples drift apart by the same
+        # factor that it grows
+        close = max(float(zoom), 1.0)
+        base = 1 if len(local) > 0.7 * width * height else 2
+        point_size = int(min(round(base * close), 7))
+    scale = 0.85 * min(width, height) / span * max(float(zoom), 1e-3)
+    middle_x = width / 2 + float(shift[0]) * width
+    middle_y = height / 2 - float(shift[1]) * height
+    columns = (local[:, 0] * scale + middle_x).astype(int)
+    rows = (local[:, 1] * scale + middle_y).astype(int)
     depth = local[:, 2]
+    # a magnified model reaches beyond the picture: those samples are dropped instead of
+    # being pressed against its edge, where they would pile up into a frame
+    visible = (columns >= 0) & (columns < width) & (rows >= 0) & (rows < height)
+    if not visible.all():
+        columns, rows, depth = columns[visible], rows[visible], depth[visible]
+        if normals is not None:
+            normals = normals[visible]
+        if per_point:
+            color = color[visible]
+        if len(columns) == 0:
+            return image
     if normals is not None:
         light = np.asarray((-0.4, -0.5, -0.75))
         light = light / np.linalg.norm(light)
@@ -153,6 +173,13 @@ def _grow(image, background, radius):
         for axis in (0, 1):
             for shift in (-1, 1):
                 shifted = np.roll(result, shift, axis=axis)
+                # the row that np.roll carries over from the far side is no neighbour:
+                # without this the model smears from one edge of the picture to the other
+                edge = 0 if shift == 1 else -1
+                if axis == 0:
+                    shifted[edge, :] = background
+                else:
+                    shifted[:, edge] = background
                 empty = (result == background).all(axis=2)
                 filled = ~(shifted == background).all(axis=2)
                 replace = empty & filled

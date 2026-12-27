@@ -34,7 +34,8 @@ except ImportError:
 if np is not None:
     from pycam.Photogrammetry.camera import (Camera, CameraIntrinsics, turntable_angles,
                                              turntable_cameras)
-    from pycam.Photogrammetry.carving import carve, carve_refined
+    from pycam.Photogrammetry.carving import (carve, carve_refined,
+                                              judge_outside_per_view, mask_touches_border)
     from pycam.Photogrammetry.images import available_backends, save_image
     from pycam.Photogrammetry.mesh import Mesh
     from pycam.Photogrammetry.pipeline import (ReconstructionConfig, prepare_masks,
@@ -373,6 +374,75 @@ class TestCarving(pycam.Test.PycamTestCase):
 
 
 @requires_numpy
+class TestCroppedPhotos(pycam.Test.PycamTestCase):
+    """ a photo may only carve where it can actually look """
+
+    WIDE, LONG, THICK = 100.0, 170.0, 35.0
+    LOW, HIGH = (-130.0, -130.0, 0.0), (130.0, 130.0, 260.0)
+
+    def _solid(self):
+        half = np.array([self.LONG, self.WIDE, self.THICK]) / 2.0
+        centre = np.array([0.0, 0.0, self.THICK / 2.0])
+
+        def contains(points):
+            return (np.abs(points - centre) <= half).all(axis=1)
+        return contains
+
+    def _masks(self, fov, distance, height, count=16):
+        intrinsics = CameraIntrinsics.from_fov(360, 480, fov)
+        cameras = turntable_cameras(intrinsics, turntable_angles(count), distance=distance,
+                                    height=height, target_z=self.THICK / 2.0)
+        points = synthetic.sample_solid(self._solid(), self.LOW, self.HIGH, resolution=70)
+        return cameras, synthetic.render_masks(cameras, points)
+
+    def test_a_silhouette_at_the_edge_is_recognized(self):
+        self.assertFalse(mask_touches_border(np.zeros((5, 5), dtype=bool)))
+        inner = np.zeros((5, 5), dtype=bool)
+        inner[2, 2] = True
+        self.assertFalse(mask_touches_border(inner))
+        for row, column in ((0, 2), (4, 2), (2, 0), (2, 4)):
+            edge = np.zeros((5, 5), dtype=bool)
+            edge[row, column] = True
+            self.assertTrue(mask_touches_border(edge))
+
+    def test_only_the_cut_photos_stop_carving_outside(self):
+        whole = np.zeros((6, 6), dtype=bool)
+        whole[2:4, 2:4] = True
+        cut = np.zeros((6, 6), dtype=bool)
+        cut[2:4, :3] = True
+        self.assertEqual(judge_outside_per_view([whole, cut]), [True, False])
+        self.assertEqual(judge_outside_per_view([whole, cut], True), [True, True])
+        self.assertEqual(judge_outside_per_view([whole, cut], False), [False, False])
+
+    def test_photos_that_show_everything_are_carved_as_before(self):
+        cameras, masks = self._masks(50.0, 350.0, 200.0)
+        self.assertFalse(any(mask_touches_border(mask) for mask in masks))
+        sizes = []
+        for mode in (True, "auto"):
+            grid = carve(cameras, masks, self.LOW, self.HIGH, resolution=70,
+                         outside_is_background=mode)
+            sizes.append(grid.occupancy.sum())
+        self.assertEqual(sizes[0], sizes[1])
+
+    def test_a_cut_photo_does_not_shorten_the_model(self):
+        """ the frame of the worst photo used to cut the model off """
+        cameras, masks = self._masks(28.0, 300.0, 120.0)
+        self.assertGreater(sum(1 for mask in masks if mask_touches_border(mask)), 8)
+        contains = self._solid()
+        kept = {}
+        for mode in (True, "auto"):
+            grid = carve(cameras, masks, self.LOW, self.HIGH, resolution=70,
+                         outside_is_background=mode)
+            centers = grid.centers(np.nonzero(grid.occupancy.reshape(-1))[0])
+            spacing = float(np.asarray(grid.spacing).reshape(-1)[0])
+            kept[mode] = contains(centers).sum() * spacing ** 3
+        truth = self.LONG * self.WIDE * self.THICK
+        # measured on this scene: the frame of the photos cuts the model down to 78 % of
+        # the object, while a photo that only carves where it looks keeps 93 %
+        self.assertGreater(kept["auto"], kept[True] * 1.15)
+        self.assertGreater(kept["auto"] / truth, 0.85)
+
+
 class TestPipeline(pycam.Test.PycamTestCase):
 
     def test_reconstruction_from_silhouettes(self):
@@ -693,6 +763,51 @@ class TestPreview(pycam.Test.PycamTestCase):
 
 
 @requires_numpy
+class TestPreviewNavigation(pycam.Test.PycamTestCase):
+    """ the preview can be magnified and moved """
+
+    def _cloud(self):
+        return np.random.default_rng(5).normal(size=(3000, 3))
+
+    def _drawn(self, image):
+        background = np.asarray(preview.BACKGROUND_COLOR, dtype=int)
+        return np.abs(image.astype(int) - background).sum(axis=2) > 20
+
+    def test_the_model_can_be_magnified(self):
+        """ two marks on the model move apart by exactly the zoom factor """
+        marks = np.concatenate([np.full((400, 3), (-1.0, 0.0, 0.0)),
+                                np.full((400, 3), (1.0, 0.0, 0.0))])
+        marks = marks + np.random.default_rng(2).normal(scale=0.02, size=marks.shape)
+
+        def spread(zoom):
+            drawn = self._drawn(preview.render_points(marks, size=(160, 160), zoom=zoom,
+                                                      azimuth=0.0, elevation=0.0))
+            columns = np.nonzero(drawn.any(axis=0))[0]
+            return columns.max() - columns.min()
+
+        far, close = spread(0.25), spread(0.5)
+        self.assertAlmostEqual(close / far, 2.0, delta=0.15)
+
+    def test_the_model_can_be_moved(self):
+        points = self._cloud()
+        moved = self._drawn(preview.render_points(points, size=(120, 120), shift=(0.25, 0.0)))
+        self.assertGreater(moved[:, 60:].mean(), 5 * moved[:, :60].mean())
+        lifted = self._drawn(preview.render_points(points, size=(120, 120), shift=(0.0, 0.25)))
+        # the first row of an image is its top
+        self.assertGreater(lifted[:60].mean(), 5 * lifted[60:].mean())
+
+    def test_nothing_is_smeared_against_the_edge(self):
+        """ what is moved out of the picture disappears instead of piling up at its edge """
+        points = self._cloud()
+        beside = self._drawn(preview.render_points(points, size=(120, 120), shift=(2.0, 0.0)))
+        self.assertFalse(beside.any())
+        half = self._drawn(preview.render_points(points, size=(120, 120), shift=(0.5, 0.0)))
+        # half of the model has left the picture on the right, so the left side is empty -
+        # and nothing of it reappears there
+        self.assertGreater(half[:, 90:].mean(), 0.5)
+        self.assertFalse(half[:, :40].any())
+
+
 class TestDifficultPhotos(pycam.Test.PycamTestCase):
     """ the situations that make a silhouette of a real photo hard to find """
 

@@ -17,6 +17,12 @@ Version 0.7.0 - 2017-12-??
    while the phone is being aimed, so a photo can be judged before it is taken
  * pycam-photo3d: a dark object in front of a bright background keeps its silhouette - the
    shadow removal used to mistake the object itself for its shadow
+ * pycam-photo3d: a photo whose silhouette runs into its border no longer carves beyond
+   its frame, so the frame of the worst photo does not cut the model any more
+ * pycam-photo3d: the preview can be magnified and moved, and it no longer smears the
+   model from one edge of the picture to the other
+ * Android application: the model is turned, moved and magnified with the fingers, and the
+   setup screen says how steeply the phone looks down at the object
  * new Android application ("android/"): the same scanner running on a phone
  * switch to Python3 (removing support for Python2)
  * switch to GTK3 (from GTK2)
