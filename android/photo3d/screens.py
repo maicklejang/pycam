@@ -38,6 +38,7 @@ from kivy.uix.spinner import Spinner
 
 from photo3d import storage
 from photo3d.camera_provider import CameraError, array_to_texture
+from pycam.Photogrammetry.camera import height_overshoot
 from photo3d.texts import _, warning as translate_warning
 from photo3d.widgets import (ACCENT, MUTED, WARNING, LabeledInput, LivePreview, ModelView,
                              action_button, body_label, show_message, title_label)
@@ -111,9 +112,13 @@ class SetupScreen(Screen):
             size_hint_y=None, height=dp(58)))
         self.fields = {}
         for key, caption, value in (("distance", "phone distance", 350),
-                                    ("height", "phone height", 200),
+                                    # the phone belongs at the middle of the object: a
+                                    # camera that looks down leaves a cap on top that no
+                                    # number of photos removes (see height_overshoot)
+                                    ("height", "phone height", 60),
                                     ("object_diameter", "object diameter", 120),
                                     ("object_height", "object height", 120),
+                                    ("true_height", "measured height (optional)", 0),
                                     ("fov", "field of view", 50)):
             field = LabeledInput(_(caption), value, unit="deg" if key == "fov" else "mm")
             field.input.bind(text=lambda *args: self._judge_setup())
@@ -169,27 +174,36 @@ class SetupScreen(Screen):
         self._judge_setup()
 
     def _judge_setup(self):
-        """ say how steeply the phone looks down at the object
+        """ say how steeply the phone looks down and what that costs
 
-        A photo can only show the thickness of a flat object when the camera is low enough
-        to see its profile.  Measured on a 35 mm thick object: 7 degrees above it give a
-        thickness of 38 mm, 28 degrees already give 55 mm.
+        Photos from a single height cannot cut the top off an object, so the model keeps a
+        cap of about radius * tan(angle) - measured on a rendered cylinder 40 mm across and
+        70 mm tall: 10 degrees gave 71.9 mm, 20 degrees 75.6 mm, 35 degrees 81.0 mm.  The
+        only remedy is a lower phone, or the measured height of the object.
         """
         values = {key: field.value for key, field in self.fields.items()}
         distance = values.get("distance") or 0.0
         height = values.get("height") or 0.0
-        middle = (values.get("object_height") or 0.0) / 2.0
+        object_height = values.get("object_height") or 0.0
+        radius = (values.get("object_diameter") or 0.0) / 2.0
         if distance <= 0:
             self.verdict.text = ""
             return
-        angle = math.degrees(math.atan2(height - middle, distance))
-        if angle > 40.0:
-            self.verdict.text = _("the phone looks down at {:.0f} degrees - lower it, "
-                                  "otherwise a flat object comes out far too thick").format(
-                                      angle)
+        angle = math.degrees(math.atan2(height - object_height / 2.0, distance))
+        extra = height_overshoot(angle, radius)
+        if (values.get("true_height") or 0.0) > 0:
+            self.verdict.text = _("the phone looks down at {:.0f} degrees - the measured "
+                                  "height cuts the extra {:.0f} mm off the top").format(
+                                      angle, extra)
+            self.verdict.color = MUTED
+        elif angle > 12.0:
+            self.verdict.text = _("the phone looks down at {:.0f} degrees - the model comes "
+                                  "out about {:.0f} mm too tall; lower the phone to the "
+                                  "middle of the object").format(angle, extra)
             self.verdict.color = WARNING
         else:
-            self.verdict.text = _("the phone looks down at {:.0f} degrees").format(angle)
+            self.verdict.text = _("the phone looks down at {:.0f} degrees (about {:.0f} mm "
+                                  "too tall)").format(angle, extra)
             self.verdict.color = MUTED
 
     def _back(self):
@@ -197,7 +211,9 @@ class SetupScreen(Screen):
 
     def _start(self):
         values = {key: field.value for key, field in self.fields.items()}
-        missing = [key for key, value in values.items() if value is None or value <= 0]
+        # the measured height is the only one that may be left empty
+        missing = [key for key, value in values.items()
+                   if (key != "true_height") and ((value is None) or (value <= 0))]
         if missing:
             show_message(_("please check the setup"),
                          _("these values have to be positive numbers: {}")
@@ -439,6 +455,9 @@ class ResultScreen(Screen):
         layout.add_widget(self.progress)
         self.status = body_label("", size_hint_y=None, height=dp(38))
         layout.add_widget(self.status)
+        # whether a printer can make this model as it is
+        self.printable = body_label("", size_hint_y=None, height=dp(38))
+        layout.add_widget(self.printable)
         self.picture = ModelView(on_change=self._render)
         layout.add_widget(self.picture)
         self.hint = body_label(_("one finger turns the model, two move it, pinch to zoom, "
@@ -514,8 +533,21 @@ class ResultScreen(Screen):
         self.failed = True
         self.headline.text = _("the model could not be built")
         self.status.text = message
+        self.printable.text = ""
         self.details.text = details.strip().splitlines()[-1]
         self.progress.value = 0
+
+    def _show_print_verdict(self, result):
+        """ say whether the model can go to a printer as it is """
+        report = result.print_report()
+        if report.printable:
+            self.printable.text = _("ready to print - {:.1f} cm3 of material").format(
+                report.volume)
+            self.printable.color = ACCENT
+        else:
+            reasons = "; ".join(translate_warning(reason) for reason in report.problems())
+            self.printable.text = _("not ready to print: {}").format(reasons)
+            self.printable.color = WARNING
 
     @mainthread
     def _finished(self, result):
@@ -525,6 +557,7 @@ class ResultScreen(Screen):
         size = result.mesh.size
         self.status.text = "{:.0f} x {:.0f} x {:.0f} mm, {} triangles".format(
             size[0], size[1], size[2], len(result.mesh.faces))
+        self._show_print_verdict(result)
         self.details.text = ("\n".join(translate_warning(text)
                                        for text in result.warnings[:2]) if result.warnings
                              else _("the surface is closed and ready for machining"))

@@ -45,6 +45,17 @@ where its label is.  With it, the faint parts of the object are found as well: t
 a rendered white bottle grew from 48 mm to 107 mm (its true height is 100 mm) when the
 reference photo was there.
 
+Put the phone at the middle of the object, not above it.  A camera that looks down leaves a
+cap on top of the model that no number of photos removes - at 20 degrees a 70 mm object
+comes out 75.6 mm tall, at 35 degrees 81.0 mm.  The setup screen says how steep the angle
+is and how many millimetres it costs.  "measured height" is the way out when the phone
+cannot go that low: measure the object with a ruler, and the cap is cut off there.
+
+The result screen says whether a printer can make the model as it is: whether the surface
+is closed, whether it consists of one piece, how much material it takes and how much of it
+is thinner than a millimetre.  A model that is inside out or has loose pieces is repaired
+before it is shown.
+
 Turn the object, not the phone, and do not push the object sideways while you turn it.  The
 carving intersects all the photos, so a photo in which the object sits somewhere else cuts
 into the model.  A tolerance now absorbs a few such photos, and the result screen says how

@@ -97,6 +97,11 @@ def _add_reconstruction_arguments(parser):
     group.add_argument("--max-missing-views", type=_tolerance, default="auto",
                        help="how many photos may miss the object before a voxel is removed "
                             "(\"auto\" picks one in eight, at most three)")
+    group.add_argument("--true-height", type=float,
+                       help="the measured height of the real object in millimetres - the cap "
+                            "that a camera above the object cannot cut off is removed there")
+    group.add_argument("--wall", type=float, default=1.0,
+                       help="the thinnest wall the printer can make (millimetres)")
     group.add_argument("--smoothing", type=int, default=2,
                        help="number of mesh smoothing passes")
     group.add_argument("--object-size", type=float,
@@ -159,6 +164,7 @@ def _get_config(args):
                                 max_image_size=args.max_image_size,
                                 silhouette=silhouette,
                                 max_missing_views=args.max_missing_views,
+                                true_height=args.true_height, wall_thickness=args.wall,
                                 outside_is_background=(False if args.allow_cropped_photos
                                                        else "auto"),
                                 mesh_smoothing=args.smoothing,
@@ -184,7 +190,8 @@ def _progress_printer(quiet=False):
     return report
 
 
-def _write_result(result, output, ascii_stl=False, preview_file=None):
+def _write_result(result, output, ascii_stl=False, preview_file=None,
+                  wall=1.0):
     output = os.path.expanduser(output)
     directory = os.path.dirname(os.path.abspath(output))
     if directory:
@@ -203,6 +210,8 @@ def _write_result(result, output, ascii_stl=False, preview_file=None):
         save_image(preview_file, render_mesh(result.mesh))
         print("preview: {}".format(preview_file))
     print("model: {}".format(result.mesh.describe()))
+    print("printing: {}".format(result.print_report(wall=wall).describe()
+                                .replace("\n", "\n          ")))
     for warning in result.warnings:
         print("warning: {}".format(warning), file=sys.stderr)
     print("written to {}".format(output))
@@ -243,7 +252,8 @@ def _command_prepare(args):
 def _command_reconstruct(args):
     session = _load_or_build_session(args.directory, args)
     result = reconstruct(session, config=_get_config(args), progress=_progress_printer(args.quiet))
-    _write_result(result, args.output, args.ascii, args.preview)
+    _write_result(result, args.output, args.ascii, args.preview,
+                  wall=getattr(args, "wall", 1.0))
     return 0
 
 
@@ -272,7 +282,8 @@ def _command_capture(args):
     if args.reconstruct:
         result = reconstruct(controller.session, config=_get_config(args),
                              progress=_progress_printer(args.quiet))
-        _write_result(result, args.output, args.ascii, args.preview)
+        _write_result(result, args.output, args.ascii, args.preview,
+                      wall=getattr(args, "wall", 1.0))
     return 0
 
 
@@ -392,7 +403,8 @@ def _command_demo(args):
         _write_demo_photos(args, masks, rig, photos)
     result = reconstruct_from_masks(cameras, masks, *rig.bounds, config=config,
                                     progress=_progress_printer(args.quiet), images=photos)
-    _write_result(result, args.output, args.ascii, args.preview)
+    _write_result(result, args.output, args.ascii, args.preview,
+                  wall=getattr(args, "wall", 1.0))
     return 0
 
 

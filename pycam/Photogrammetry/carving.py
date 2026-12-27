@@ -64,6 +64,27 @@ class VoxelGrid:
     def count(self):
         return int(self.occupancy.sum())
 
+    def trimmed_above(self, height):
+        """ drop everything above the given height (in the coordinates of the model)
+
+        A ring of photos taken from above cannot cut the top off an object (see
+        height_overshoot), so the model keeps a cap that is not there.  When the real height
+        of the object is known - a ruler is enough - the cap can simply be removed: the
+        carved volume always contains the object, so everything above its true top is
+        certainly not part of it.
+
+        @returns: a tuple of the trimmed grid and the height that was removed (millimetres)
+        """
+        limit = int(np.ceil((float(height) - self.origin[2]) / self.spacing[2]))
+        limit = max(min(limit, self.occupancy.shape[2]), 0)
+        used = np.flatnonzero(self.occupancy.any(axis=(0, 1)))
+        if (used.size == 0) or (used[-1] < limit):
+            return self, 0.0
+        removed = float(used[-1] + 1 - limit) * self.spacing[2]
+        occupancy = self.occupancy.copy()
+        occupancy[:, :, limit:] = False
+        return VoxelGrid(self.origin, self.spacing, occupancy), removed
+
     @property
     def voxel_volume(self):
         return float(np.prod(self.spacing))

@@ -30,6 +30,8 @@ from pycam.errors import InvalidDataError
 from pycam.Photogrammetry.camera import turntable_cameras
 from pycam.Photogrammetry.carving import carve, carve_refined
 from pycam.Photogrammetry.images import load_image, resize_to_max, save_image
+from pycam.Photogrammetry.printability import (PrintReport, make_printable,
+                                               thin_share)
 from pycam.Photogrammetry.session import load_session
 from pycam.Photogrammetry.silhouette import (choose_method, erode, extract_mask, mask_quality,
                                              score_mask, SilhouetteConfig)
@@ -50,15 +52,22 @@ class ReconstructionConfig:
                  silhouette=None, max_missing_views="auto", outside_is_background="auto",
                  field_smoothing=1, mesh_smoothing=2, remove_small_parts=True,
                  object_size=None, center_model=True, debug_directory=None,
-                 drop_outlier_views=True, texture=False, texture_config=None, auto_aim=True):
+                 drop_outlier_views=True, texture=False, texture_config=None, auto_aim=True,
+                 wall_thickness=1.0, true_height=None):
         """ @param drop_outlier_views: ignore the photos whose silhouette does not fit to the
             rest of the series (a single wrong one ruins the whole model, since the carving
             intersects all of them)
         @param texture: also build a texture and the texture coordinates for it
         @param auto_aim: determine the height that the camera was aimed at from the photos,
             unless the capture session states it explicitly
+        @param wall_thickness: the thinnest wall a printer can make (millimetres) - the model
+            is checked against it
+        @param true_height: the measured height of the real object (millimetres) - the cap
+            that a camera above the object cannot cut off is removed at that height
         """
         self.resolution = int(resolution)
+        self.wall_thickness = float(wall_thickness)
+        self.true_height = None if true_height is None else float(true_height)
         self.coarse_resolution = int(coarse_resolution)
         self.max_image_size = None if max_image_size is None else int(max_image_size)
         self.silhouette = silhouette or SilhouetteConfig()
@@ -113,6 +122,10 @@ class ReconstructionResult:
         self.warnings = list(warnings or [])
         self.statistics = dict(statistics or {})
 
+    def print_report(self, wall=1.0, bed=None):
+        """ what a print shop would want to know about the model (see printability.py) """
+        return PrintReport(self.mesh, grid=self.grid, wall=wall, bed=bed)
+
     def write_stl(self, filename, **kwargs):
         return self.mesh.write_stl(filename, **kwargs)
 
@@ -125,6 +138,7 @@ class ReconstructionResult:
 
     def describe(self):
         lines = [self.mesh.describe()]
+        lines.append(self.print_report().describe())
         for warning in self.warnings:
             lines.append("warning: {}".format(warning))
         return "\n".join(lines)
@@ -478,6 +492,13 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
     if grid.count == 0:
         raise InvalidDataError("the silhouettes do not overlap - please verify the turntable "
                                "angles and the camera distance of the capture setup")
+    if config.true_height:
+        grid, removed = grid.trimmed_above(float(low[2]) + config.true_height)
+        if removed > 0.5:
+            warnings.append("cut {:.1f} mm off the top: a camera above the object cannot "
+                            "cut it off by itself".format(removed))
+        if grid.count == 0:
+            raise InvalidDataError("nothing is left below the stated height of the object")
     warnings.extend(_check_volume_usage(grid))
     _report(progress, "building the surface", 0.85)
     # an empty margin around the volume keeps the resulting surface closed
@@ -509,6 +530,13 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
         mesh = mesh.scaled_to_size(config.object_size, axes=(0, 1))
     if config.center_model:
         mesh = mesh.centered_on_origin()
+    mesh, repairs = make_printable(mesh)
+    for action in repairs:
+        warnings.append("made the model printable: {}".format(action))
+    thin = thin_share(grid, config.wall_thickness)
+    if thin > 0.02:
+        warnings.append("{:.0f} % of the model is thinner than {:.1f} mm - a printer cannot "
+                        "make those places".format(100 * thin, config.wall_thickness))
     if not mesh.is_watertight():
         # this happens where the carved volume touches itself along an edge only - the model
         # is usable, but a slicer may complain about it
@@ -516,7 +544,7 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
                         "different --resolution usually avoids that")
     _report(progress, "finished", 1.0)
     statistics = {"voxels": grid.count, "voxel_size": float(grid.spacing.max()),
-                  "triangles": len(mesh.faces), "views": len(cameras)}
+                  "triangles": len(mesh.faces), "views": len(cameras), "thin_share": thin}
     return ReconstructionResult(mesh, grid, cameras, masks, warnings, statistics)
 
 

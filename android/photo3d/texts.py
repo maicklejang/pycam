@@ -98,6 +98,18 @@ TEXTS = {
         "카메라를 쓸 수 없습니다:\n{}\n\n휴대폰 설정에서 이 앱의 카메라 권한을 "
         "확인하세요. 시작 화면의 '카메라 없이 체험하기'는 언제든 됩니다.",
     # what the live preview says about the recognized outline
+    "measured height (optional)": "실측 높이 (선택)",
+    "the phone looks down at {:.0f} degrees - the measured height cuts the extra "
+    "{:.0f} mm off the top":
+        "폰이 {:.0f}° 내려다봅니다 - 실측 높이로 윗부분 약 {:.0f} mm를 잘라냅니다",
+    "the phone looks down at {:.0f} degrees - the model comes out about {:.0f} mm too "
+    "tall; lower the phone to the middle of the object":
+        "폰이 {:.0f}° 내려다봅니다 - 모델이 약 {:.0f} mm 높게 나옵니다. 폰을 물체 중앙 "
+        "높이로 낮추세요",
+    "the phone looks down at {:.0f} degrees (about {:.0f} mm too tall)":
+        "폰이 {:.0f}° 내려다봅니다 (약 {:.0f} mm 높게 나옴)",
+    "ready to print - {:.1f} cm3 of material": "출력 가능 - 재료 {:.1f} cm3",
+    "not ready to print: {}": "출력 불가: {}",
     "the reference photo does not fit these photos - take it again":
         "기준 사진이 지금 사진과 맞지 않습니다 - 다시 찍으세요",
     "no object was found - use a background with more contrast":
@@ -182,6 +194,21 @@ WARNINGS = (
      "'{}' 에서는 윤곽이 사진 거의 전체를 덮습니다 - 배경이 물체로 인식되고 있습니다"),
     (r"^the object touches the border of '(.*)' - parts of it may be missing$",
      "'{}' 에서 물체가 사진 가장자리에 닿습니다 - 일부가 빠질 수 있습니다"),
+    (r"^the surface is not closed - a printer cannot tell inside from outside$",
+     "표면이 닫혀 있지 않습니다 - 프린터가 안과 밖을 구분할 수 없습니다"),
+    (r"^the surface is turned inside out$", "표면이 뒤집혀 있습니다"),
+    (r"^the model consists of (\d+) separate pieces$", "모델이 {}개로 떨어져 있습니다"),
+    (r"^(\d+) % of the model is thinner than ([0-9.]+) mm and will not come out$",
+     "모델의 {}%가 {} mm보다 얇아서 출력되지 않습니다"),
+    (r"^the model is bigger than the printer \((.*)\)$",
+     "모델이 프린터 출력 범위({})보다 큽니다"),
+    (r"^cut ([0-9.]+) mm off the top: a camera above the object cannot cut it off by "
+     r"itself$",
+     "윗부분 {} mm를 잘라냈습니다 - 위에서 내려다본 카메라는 스스로 잘라낼 수 없습니다"),
+    (r"^(\d+) % of the model is thinner than ([0-9.]+) mm - a printer cannot make those "
+     r"places$",
+     "모델의 {}%가 {} mm보다 얇습니다 - 프린터가 만들 수 없는 부분입니다"),
+    (r"^made the model printable: (.*)$", "출력용으로 보정했습니다: {}"),
     (r"^the model uses only (\d+) % of the search volume \(it measures (.*)\) - entering "
      r"the real size of the object makes the model much finer$",
      "모델이 탐색 영역의 {}% 만 사용합니다 (크기 {}) - 물체의 실제 크기를 입력하면 "

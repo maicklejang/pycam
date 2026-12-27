@@ -59,6 +59,7 @@ class Photo3DApp(App):
         self.shot_count = 24
         self.detail = "normal"
         self.texture = True
+        self.true_height = None
         self.configured_fov = 50.0
         # the camera sensor of a phone is built in sideways - this turns its pictures
         # upright again.  It stays at zero unless the phone states both angles, since a
@@ -118,6 +119,10 @@ class Photo3DApp(App):
                            object_diameter=values["object_diameter"],
                            object_height=values["object_height"])
         self.configured_fov = float(values["fov"])
+        # an optional ruler measurement: it removes the cap that a camera above the object
+        # cannot cut off by itself (see height_overshoot)
+        measured = values.get("true_height") or 0.0
+        self.true_height = float(measured) if measured > 0 else None
         session = CaptureSession(storage.new_scan_directory(), rig=rig,
                                  field_of_view=self.configured_fov)
         self.session = session
@@ -186,7 +191,8 @@ class Photo3DApp(App):
         return ReconstructionConfig(resolution=resolution, max_image_size=image_size,
                                     silhouette=SilhouetteConfig(method="auto"),
                                     center_model=True, texture=self.texture,
-                                    texture_config=texture_config)
+                                    texture_config=texture_config,
+                                    true_height=self.true_height)
 
     def reconstruct(self, progress=None):
         if self.session is None:

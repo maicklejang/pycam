@@ -30,6 +30,13 @@ Version 0.7.0 - 2017-12-??
    no longer complains about a setup that the user cannot change
  * Android application: the shared folders of the phone are only offered when a file can
    really be created in them, and the finished model is handed to Android otherwise
+ * pycam-photo3d: the model is checked for printing - closed surface, one piece, material
+   and the places that are thinner than a printer can make (--wall)
+ * pycam-photo3d: the measured height of the object cuts off the cap that a camera above
+   the object cannot cut off by itself (--true-height)
+ * Android application: the setup screen says what the camera angle costs in millimetres,
+   the phone starts at the middle of the object, and the result says whether it can be
+   printed
  * pycam-photo3d: a few photos may now disagree about a point before it is carved away,
    which keeps a hand-held series from eating the model (--max-missing-views auto)
  * pycam-photo3d: the reconstruction reports how much the object moved between the photos,

@@ -101,6 +101,8 @@ The most important options:
 | `--target-z` | the height that the camera is aimed at (default: measured, see below) |
 | `--method` | how the object is separated from the background (`background`, `chroma`, `threshold`) |
 | `--object-size` | scale the result until its largest horizontal extent matches a measured value |
+| `--true-height` | the measured height of the object, which cuts off the cap a high camera leaves |
+| `--wall` | the thinnest wall the printer can make (1 mm by default) |
 | `--max-missing-views` | how many photos may disagree about a point ("auto" by default: one in eight, at most three; `0` for a strict intersection) |
 | `--texture` / `--no-texture` | paint the photos onto the model (see [below](#colors-and-uv-mapping)) |
 | `--debug-directory` | write the detected silhouettes as images - the first thing to look at when a result is wrong |
@@ -213,6 +215,40 @@ The reconstruction also measures how much the object jumps around between the ph
 turntable the camera does not move, so the top and the bottom of the object stay at the same
 height in every photo; when they do not, the object was pushed or the phone was moved, and
 no tolerance makes up for that.
+
+## The height of the model, and how to get it right
+
+Photos taken from a single height cannot cut the top off an object.  A camera that looks
+down at it sees the top face from above, so the upper edge of the silhouette belongs to the
+far rim, and the plane through it passes above the object.  Intersecting those planes from
+all sides leaves a cap of about `radius * tan(angle)` that no number of photos removes.
+Measured on a rendered cylinder 40 mm across and 70 mm tall, 20 photos per ring:
+
+| the camera looks down by | the model comes out |
+| --- | --- |
+| 0 degrees | 72.4 mm |
+| 10 degrees | 71.9 mm |
+| 20 degrees | 75.6 mm (+8 %) |
+| 35 degrees | 81.0 mm (+16 %) |
+
+A second ring of photos from higher up does not help - only a *lower* camera does, since
+the lowest ring gives the tightest bound.  On a sphere 60 mm across, where the cap is
+`2 * radius / cos(angle)`, 27 degrees gave 66.6 mm and 48 degrees 88.9 mm.  Width and depth
+are not affected: the same scans came out 59.9 to 60.3 mm across.
+
+So put the camera at the middle of the object.  Where that is not possible, measure the
+object with a ruler and pass `--true-height`: the carved volume always contains the object,
+so everything above its real top is certainly not part of it and is simply cut away.  The
+25 degree scan above went from 77.2 mm to 70.5 mm that way.
+
+## Printing the model
+
+`pycam-photo3d reconstruct` ends with a verdict for a 3D printer: whether the surface is
+closed, whether it is turned the right way out, how many separate pieces it consists of,
+how much material it takes, and how much of it is thinner than `--wall` (1 mm by default).
+A place is thin when no ball of that diameter fits inside the model there - that is what a
+printer cannot make.  A model that is inside out or has loose pieces is repaired
+automatically; the report says what was done.
 
 ## People and faces
 

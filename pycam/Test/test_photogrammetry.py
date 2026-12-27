@@ -32,14 +32,16 @@ except ImportError:
     np = None
 
 if np is not None:
-    from pycam.Photogrammetry.camera import (Camera, CameraIntrinsics, turntable_angles,
-                                             turntable_cameras)
+    from pycam.Photogrammetry.camera import (Camera, CameraIntrinsics, height_overshoot,
+                                             turntable_angles, turntable_cameras)
     from pycam.Photogrammetry.carving import (carve, carve_refined,
                                               judge_outside_per_view, mask_touches_border,
                                               vote_tolerance)
     from pycam.Photogrammetry.images import available_backends, save_image
     from pycam.Photogrammetry.mesh import Mesh
     from pycam.Photogrammetry import pipeline
+    from pycam.Photogrammetry.printability import (PrintReport, count_shells, make_printable,
+                                                   thin_share)
     from pycam.Photogrammetry.pipeline import (ReconstructionConfig, prepare_masks,
                                                reconstruct, reconstruct_from_masks)
     from pycam.Photogrammetry import preview, synthetic
@@ -903,6 +905,41 @@ class TestDifficultPhotos(pycam.Test.PycamTestCase):
         self.assertGreater((mask & object_area).sum() / object_area.sum(), 0.95)
         self.assertLess((mask & shadow).sum() / shadow.sum(), 0.1)
 
+    def test_a_measured_height_removes_the_cap_a_high_camera_leaves(self):
+        """ photos from one height cannot cut the top off - a ruler can """
+        radius, height, distance = 20.0, 70.0, 400.0
+
+        def contains(points):
+            return ((points[:, 0] ** 2 + points[:, 1] ** 2 < radius ** 2)
+                    & (points[:, 2] > 0) & (points[:, 2] < height))
+
+        points = synthetic.sample_solid(contains, (-radius, -radius, 0.0),
+                                        (radius, radius, height), resolution=120)
+        intrinsics = CameraIntrinsics.from_fov(480, 640, 55.0)
+        angle = 25.0
+        cameras = turntable_cameras(intrinsics, np.linspace(0, 360, 16, endpoint=False),
+                                    distance, height / 2 + distance * math.tan(
+                                        math.radians(angle)), target_z=height / 2)
+        masks = synthetic.render_masks(cameras, points, grow=0)
+
+        def scan(stated):
+            result = reconstruct_from_masks(
+                cameras, masks, (-35.0, -35.0, 0.0), (35.0, 35.0, 110.0),
+                config=ReconstructionConfig(resolution=120, max_missing_views=0,
+                                            true_height=stated))
+            return float(result.mesh.size[2])
+
+        tall = scan(None)
+        trimmed = scan(height)
+        # the cap is about radius * tan(angle) - the formula has to agree with the scan
+        self.assertAlmostEqual(tall - height, height_overshoot(angle, radius), delta=2.5)
+        self.assertAlmostEqual(trimmed, height, delta=1.5)
+
+    def test_the_overshoot_formula_grows_with_the_angle(self):
+        self.assertEqual(height_overshoot(0.0, 20.0), 0.0)
+        self.assertAlmostEqual(height_overshoot(45.0, 20.0), 20.0, places=6)
+        self.assertGreater(height_overshoot(30.0, 20.0), height_overshoot(20.0, 20.0))
+
     def _glue_stick_views(self, count=24):
         radius, height = 10.0, 80.0
 
@@ -1270,3 +1307,78 @@ class TestTexturing(pycam.Test.PycamTestCase):
 
 if __name__ == "__main__":
     pycam.Test.main()
+
+
+class TestPrintability(pycam.Test.PycamTestCase):
+    """ the questions a print shop asks before it starts """
+
+    def _grid(self, occupancy, spacing=0.5):
+        from pycam.Photogrammetry.carving import VoxelGrid
+        return VoxelGrid((0.0, 0.0, 0.0), spacing, occupancy)
+
+    def _block(self, size=(40, 40, 40)):
+        return self._grid(np.ones(size, dtype=bool))
+
+    def _plate(self, layers=2):
+        occupancy = np.zeros((40, 40, 40), dtype=bool)
+        occupancy[:, :, 18:18 + layers] = True
+        return self._grid(occupancy)
+
+    def _mesh_of(self, grid):
+        from pycam.Photogrammetry.surfacenets import extract_surface
+        padded = grid.padded(2)
+        return extract_surface(padded.as_field(), iso=0.5,
+                               origin=padded.origin + 0.5 * padded.spacing,
+                               spacing=padded.spacing)
+
+    def test_a_solid_block_is_thick_enough(self):
+        self.assertEqual(thin_share(self._block(), 1.0), 0.0)
+
+    def test_a_thin_plate_is_reported_as_thin(self):
+        # 1.0 mm of material measured against a wall of 1.5 mm
+        self.assertGreater(thin_share(self._plate(2), 1.5), 0.9)
+
+    def test_a_plate_that_is_thick_enough_passes(self):
+        self.assertEqual(thin_share(self._plate(6), 1.0), 0.0)
+
+    def test_the_same_without_scipy(self):
+        from pycam.Photogrammetry import printability
+        original = printability._get_ndimage
+        printability._get_ndimage = lambda: None
+        try:
+            self.assertEqual(thin_share(self._block(), 1.0), 0.0)
+            self.assertGreater(thin_share(self._plate(2), 1.5), 0.9)
+        finally:
+            printability._get_ndimage = original
+
+    def test_a_carved_block_is_ready_to_print(self):
+        report = PrintReport(self._mesh_of(self._block()), grid=self._block(), wall=1.0)
+        self.assertTrue(report.watertight)
+        self.assertTrue(report.outward)
+        self.assertEqual(report.shells, 1)
+        self.assertTrue(report.printable, report.problems())
+
+    def test_a_model_that_is_inside_out_is_turned_around(self):
+        mesh = self._mesh_of(self._block()).flipped()
+        self.assertFalse(PrintReport(mesh).printable)
+        fixed, actions = make_printable(mesh)
+        self.assertTrue(actions)
+        self.assertTrue(PrintReport(fixed).printable)
+
+    def test_loose_pieces_are_counted_and_removed(self):
+        occupancy = np.zeros((40, 40, 40), dtype=bool)
+        occupancy[4:16, 4:16, 4:16] = True
+        occupancy[26:34, 26:34, 26:34] = True
+        mesh = self._mesh_of(self._grid(occupancy))
+        self.assertEqual(count_shells(mesh), 2)
+        self.assertFalse(PrintReport(mesh).printable)
+        fixed, actions = make_printable(mesh)
+        self.assertEqual(count_shells(fixed), 1)
+        self.assertIn("loose", " ".join(actions))
+
+    def test_a_model_that_is_too_big_for_the_printer(self):
+        mesh = self._mesh_of(self._block())
+        self.assertTrue(PrintReport(mesh, bed=(220.0, 220.0, 250.0)).printable)
+        small = PrintReport(mesh, bed=(10.0, 10.0, 10.0))
+        self.assertFalse(small.printable)
+        self.assertIn("bigger than the printer", " ".join(small.problems()))
