@@ -1,4 +1,66 @@
 Version 0.7.0 - 2017-12-??
+ * new tool "pycam-photo3d": create a 3D model from photos of an object on a turntable
+   (silhouette based scanning, command line and graphical application)
+ * pycam-photo3d: reliable separation of object and background in real photos (shadow
+   removal, exposure compensation, automatic choice of the method, rejection of single
+   photos that do not fit) and a new subcommand "diagnose" explaining a failed scan
+ * pycam-photo3d: textured models (UV mapping) - an OBJ file with a material and a texture
+   that is painted from the photos; the lids of an object get their own area of the texture
+   instead of being smeared along the cylinder, the areas are sized by the surface they
+   carry and the brightness of the photos is evened out before they are mixed
+ * pycam-photo3d: the surface of a model stays closed where the carved volume touches
+   itself along an edge only
+ * Android application: Korean user interface (when the phone has a font for it), the
+   reference photo of the empty background is a required first step, the recognized
+   outline is reported after every photo and the model can be saved into a chosen folder
+ * Android application: the live image is turned upright and shows the recognized object
+   while the phone is being aimed, so a photo can be judged before it is taken
+ * pycam-photo3d: a dark object in front of a bright background keeps its silhouette - the
+   shadow removal used to mistake the object itself for its shadow
+ * pycam-photo3d: a photo whose silhouette runs into its border no longer carves beyond
+   its frame, so the frame of the worst photo does not cut the model any more
+ * pycam-photo3d: the preview can be magnified and moved, and it no longer smears the
+   model from one edge of the picture to the other
+ * Android application: the model is turned, moved and magnified with the fingers, and the
+   setup screen says how steeply the phone looks down at the object
+ * Android application: turning the photos upright converts the field of view as well, and
+   an unknown orientation is no longer guessed - a turned photo with the original angle
+   made every model flat and far too small
+ * Android application: the sample scan states the size of the virtual object, so that it
+   no longer complains about a setup that the user cannot change
+ * Android application: the shared folders of the phone are only offered when a file can
+   really be created in them, and the finished model is handed to Android otherwise
+ * pycam-photo3d: the photos of a hand-held scan are put back where a turntable would have
+   put them, which keeps a wandering phone from eating the model
+ * pycam-photo3d: how many photos may disagree is measured from the photos instead of
+   assumed, which took the 1.5 mm that the tolerance added to every side of a clean scan
+ * pycam-photo3d: an object that is not round is no longer mistaken for one that was
+   nudged - a simulated box of 70 x 50 mm came out as 83 x 72 mm because of it
+ * pycam-photo3d: a reference photo of the empty turntable is now used whenever it finds
+   the object, and not only when its silhouette also looks like a typical object, which a
+   small object never does
+ * pycam-photo3d: a silhouette that runs along the whole frame is no longer taken for an
+   object, which used to beat the correct silhouette of a glue stick
+ * pycam-photo3d: the detail levels spend on photo pixels instead of voxels, which was
+   measured to be where the exactness comes from
+ * pycam-photo3d: a finished scan can be sent to a print shop from the result screen
+ * pycam-photo3d: the model is checked for printing - closed surface, one piece, material
+   and the places that are thinner than a printer can make (--wall)
+ * pycam-photo3d: the measured height of the object cuts off the cap that a camera above
+   the object cannot cut off by itself (--true-height)
+ * Android application: the setup screen says what the camera angle costs in millimetres,
+   the phone starts at the middle of the object, and the result says whether it can be
+   printed
+ * pycam-photo3d: a few photos may now disagree about a point before it is carved away,
+   which keeps a hand-held series from eating the model (--max-missing-views auto)
+ * pycam-photo3d: the reconstruction reports how much the object moved between the photos,
+   and when the model uses only a small part of the search volume
+ * pycam-photo3d: an object whose parts differ from the background very differently (a white
+   bottle with a loud label) is recognized whole instead of only where it stands out
+ * Android application: the live check says when the reference photo does not fit the photos
+ * pycam-photo3d: the drawing data of a model is prepared once instead of for every
+   picture, which makes a view of a large model about twenty times faster
+ * new Android application ("android/"): the same scanner running on a phone
  * switch to Python3 (removing support for Python2)
  * switch to GTK3 (from GTK2)
  * switch OpenGL widget from GtkGLext to GLArea (part of GKT3)
