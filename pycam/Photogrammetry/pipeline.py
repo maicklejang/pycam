@@ -27,7 +27,8 @@ import os
 import numpy as np
 
 from pycam.errors import InvalidDataError
-from pycam.Photogrammetry.alignment import align_masks, turntable_azimuths
+from pycam.Photogrammetry.alignment import (align_masks, photos_out_of_place,
+                                            turntable_azimuths)
 from pycam.Photogrammetry.camera import Camera, turntable_cameras
 from pycam.Photogrammetry.carving import carve, carve_refined, vote_tolerance
 from pycam.Photogrammetry.images import load_image, resize_to_max, save_image
@@ -187,32 +188,72 @@ def overlay_mask(image, mask):
     return np.clip(result, 0, 255).astype(np.uint8)
 
 
-def series_wobble(masks):
+def series_wobble(masks, angles=None):
     """ how much the object jumps around between the photos (relative to its own size)
 
-    On a turntable the camera does not move, so the top and the bottom of the object stay at
-    the same height in every photo and its middle stays on the same column.  When they do
-    not, the object was nudged while it was turned or the phone was held differently - and
-    the carving, which intersects all the photos, then cuts into the object.
+    On a turntable the camera does not move, so the object keeps its place in every photo.
+    When it does not, it was nudged while it was turned or the phone was held differently -
+    and the carving, which intersects all the photos, then cuts into the object.
 
+    Turning alone does move the silhouette of an object whose base is not round: the corner
+    of a box comes nearer to the camera than its side does, so the bottom of its silhouette
+    sinks and rises over a turn.  Where the angles are known that part is taken out first,
+    because it says nothing about the object having moved.  A box of 70 x 50 mm, standing
+    perfectly still, measured 7 % without that and 0.6 % with it.
+
+    @param angles: the angle each photo was taken at, when they are known
     @returns: a tuple of the up and down movement and the sideways movement, both as a share
         of the height of the object in the photo (0.0 when there is nothing to measure)
     """
-    tops, bottoms, middles, heights = [], [], [], []
-    for mask in masks:
+    tops, bottoms, middles, heights, measured = [], [], [], [], []
+    for index, mask in enumerate(masks):
         rows = np.flatnonzero(np.asarray(mask).any(axis=1))
         columns = np.flatnonzero(np.asarray(mask).any(axis=0))
         if (rows.size == 0) or (columns.size == 0):
             continue
+        measured.append(index)
+        weights = np.asarray(mask, dtype=bool).sum(axis=0).astype(float)
         tops.append(float(rows[0]))
         bottoms.append(float(rows[-1]))
-        middles.append(float(columns[0] + columns[-1]) / 2)
+        # the centre of gravity instead of the middle of the two edges, which jumps
+        # whenever a corner of the object comes into view
+        middles.append(float((weights * np.arange(len(weights))).sum() / weights.sum()))
         heights.append(float(rows[-1] - rows[0] + 1))
     if len(tops) < 3:
         return 0.0, 0.0
     size = max(float(np.median(heights)), 1.0)
-    vertical = max(float(np.std(tops)), float(np.std(bottoms))) / size
-    return vertical, float(np.std(middles)) / size
+    tops, bottoms, middles = np.array(tops), np.array(bottoms), np.array(middles)
+    if (angles is not None) and (len(angles) == len(masks)) and (len(tops) > 6):
+        # the photos in which nothing was found have no angle to fit against
+        kept = np.asarray(angles, dtype=float)[measured]
+        tops, bottoms, middles = (_beyond_the_turn(kept, tops),
+                                  _beyond_the_turn(kept, bottoms),
+                                  _beyond_the_turn(kept, middles))
+    vertical = max(_spread(tops), _spread(bottoms)) / size
+    return vertical, _spread(middles) / size
+
+
+def _spread(values):
+    """ how far the values lie apart, without letting one odd photo decide
+
+    A single photo in which the object was found badly says nothing about the object
+    having moved - that photo is caught by the carving instead.  The spread is therefore
+    taken from the middle of the series: a box standing perfectly still measured 4 % with
+    the plain deviation and 1 % with this one, and the tolerance that the 4 % bought made
+    the model 15 mm too wide.
+    """
+    values = np.asarray(values, dtype=float)
+    if values.size == 0:
+        return 0.0
+    deviation = np.abs(values - np.median(values))
+    return 1.4826 * float(np.median(deviation))
+
+
+def _beyond_the_turn(angles, values):
+    """ what is left of a measurement once the turning of the object explains its part """
+    from pycam.Photogrammetry.alignment import _robust_fit, _turn_model
+    design = _turn_model(angles, harmonics=3)
+    return values - design @ _robust_fit(design, values)
 
 
 def _reject_outlier_views(masks, names, warnings, minimum_views=6):
@@ -246,9 +287,11 @@ def _reject_outlier_views(masks, names, warnings, minimum_views=6):
 
 
 def prepare_masks(image_paths, background_path=None, config=None, progress=None,
-                  keep_images=False):
+                  keep_images=False, angles=None):
     """ load all photos and reduce them to silhouettes
 
+    @param angles: the turntable angle of each photo, when it is known - the movement of
+        an object that is reported is then only the movement its turning cannot explain
     @param keep_images: also return the (scaled) photos, which are needed for a texture
     @returns: a PreparedPhotos object
     """
@@ -316,7 +359,7 @@ def prepare_masks(image_paths, background_path=None, config=None, progress=None,
                 0.3 * (index + 1) / max(len(image_paths), 1))
     if config.drop_outlier_views:
         masks = _reject_outlier_views(masks, [item["name"] for item in qualities], warnings)
-    vertical, sideways = series_wobble(masks)
+    vertical, sideways = series_wobble(masks, angles=angles)
     if max(vertical, sideways) > 0.03:
         warnings.append("the object does not sit still in the photos ({:.0f} % of its height "
                         "up and down, {:.0f} % sideways) - keep the phone in one place and "
@@ -444,7 +487,8 @@ def reconstruct(session, config=None, progress=None):
         raise InvalidDataError("at least two photos are required for a reconstruction (got {})"
                                .format(len(session)))
     prepared = prepare_masks(session.image_paths, session.background_path, config=config,
-                             progress=progress, keep_images=config.texture)
+                             progress=progress, keep_images=config.texture,
+                             angles=[shot.angle for shot in session.shots])
     masks = prepared.masks
     warnings = prepared.warnings
     if config.auto_aim and (session.rig.target_z is None):
@@ -500,11 +544,12 @@ def reconstruct_from_masks(cameras, masks, low, high, config=None, progress=None
     shapes = {mask.shape for mask in masks}
     if len(shapes) > 1:
         raise InvalidDataError("all silhouettes must have the same size: {}".format(shapes))
+    moved = 0.0
     if config.align_photos:
-        masks = align_to_turntable(cameras, masks, low, high, warnings)
+        masks, moved = align_to_turntable(cameras, masks, low, high, warnings)
     tolerance = config.max_missing_views
     if tolerance == "auto":
-        tolerance = choose_tolerance(cameras, masks, low, high)
+        tolerance = choose_tolerance(cameras, masks, low, high, moved=moved)
     _report(progress, "carving the volume", 0.35)
 
     def carving_progress(message, ratio):
@@ -593,19 +638,21 @@ def align_to_turntable(cameras, masks, low, high, warnings):
     explains the photos better than the originals do, it is kept - otherwise the photos
     were not a turntable series at all and are left alone.
 
-    @returns: the silhouettes to carve from
+    @returns: a tuple of the silhouettes to carve from and how far they had to be moved,
+        as a share of the height of the object in the photo
     """
     aligned, correction = align_masks(masks, turntable_azimuths(cameras))
     if correction < 1.0:
-        return masks
+        return masks, 0.0
     before = _coverage_of(cameras, masks, low, high)
     after = _coverage_of(cameras, aligned, low, high)
     if after <= before + 0.01:
-        return masks
+        return masks, 0.0
     warnings.append("moved the photos by up to {:.0f} pixels onto the turntable, which "
                     "explains {:.0f} % of the silhouettes instead of {:.0f} %"
                     .format(correction, 100 * after, 100 * before))
-    return aligned
+    heights = [float(np.flatnonzero(np.asarray(mask).any(axis=1)).size) for mask in masks]
+    return aligned, correction / max(float(np.median(heights)), 1.0)
 
 
 def texture_views(cameras, masks, images):
@@ -630,7 +677,7 @@ def texture_views(cameras, masks, images):
     return views, smaller
 
 
-def choose_tolerance(cameras, masks, low, high, resolution=44, limit=None):
+def choose_tolerance(cameras, masks, low, high, resolution=44, limit=None, moved=0.0):
     """ how many photos a voxel may be missing from before it is cut away
 
     The tolerance is what keeps a photo in which the object sat somewhere else from eating
@@ -649,19 +696,19 @@ def choose_tolerance(cameras, masks, low, high, resolution=44, limit=None):
     limit = vote_tolerance(len(cameras)) if limit is None else int(limit)
     if limit <= 0:
         return 0
-    # a measurement that decides between 0 and 3 at a single value would make the size of
-    # the model jump: the same photos were measured at 0.4 % and at 0.6 % depending only on
-    # how far they had been reduced.  The tolerance follows the movement instead.
-    wobble = max(series_wobble(masks))
-    share = min(max((wobble - 0.005) / 0.010, 0.0), 1.0)
-    needed = int(round(limit * share))
-    if needed >= limit:
-        return limit
-    grid = carve(cameras, masks, low, high, resolution=resolution, max_missing_views=0)
-    if grid.count == 0:
-        return limit
-    shares = np.asarray(coverage_per_view(grid, cameras, masks))
-    return int(min(max(int((shares < 0.9).sum()), needed), limit))
+    # Count the photos that sit somewhere of their own.  This is the question the carving
+    # actually asks - how many of them may be ignored for any one voxel - and it is not
+    # the same as how much the series moves on average: a low wide box whose silhouette
+    # swings by a few pixels over a turn needs no room at all, while three photos that
+    # were nudged need exactly three.
+    astray = photos_out_of_place(masks, turntable_azimuths(cameras))
+    # Once the photos have been put back onto the turntable none of them is out of place
+    # any more, and what is left is the part of the movement the correction could not
+    # reach.  That part grows with how far the series had to be moved: a hand-held series
+    # was moved by 37 % of the height of the object and still wanted room, while three
+    # nudged photos were moved by 12 % and did not.
+    after_moving = int(round(limit * min(max((float(moved) - 0.05) / 0.45, 0.0), 1.0)))
+    return int(min(max(astray, after_moving), limit))
 
 
 def _check_volume_usage(grid):

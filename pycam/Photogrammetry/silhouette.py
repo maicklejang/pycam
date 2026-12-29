@@ -702,6 +702,14 @@ def score_mask(mask):
     score *= max(0.15, 1.0 - quality["center_offset"])
     if quality["touches_border"]:
         score *= 0.55
+    if quality["border_share"] > 0.33:
+        # An object on a turntable may touch the lower edge, since it stands on the table,
+        # but it does not run along the whole frame.  Without this a small object loses
+        # every time: a glue stick covers half a percent of the photo, which the measure
+        # above rates at 0.03, while a threshold that had failed and taken the upper half
+        # of the picture rated 0.22 and was chosen instead - and nothing could be
+        # reconstructed from it.
+        score *= 0.05
     return float(score)
 
 
@@ -723,20 +731,40 @@ def choose_method(images, background=None, config=None):
     trial = SilhouetteConfig.from_dict(dict(config.as_dict(), method="auto",
                                             refine_edges=False))
     scores = {}
+    areas = {}
     for name in candidates:
         values = []
+        covered = []
         for image in images:
             try:
-                values.append(score_mask(extract_mask(image, background=background,
-                                                      config=trial, method=name)))
+                mask = extract_mask(image, background=background, config=trial,
+                                    method=name)
             except ValueError:
                 values.append(0.0)
+                covered.append(0.0)
+                continue
+            values.append(score_mask(mask))
+            covered.append(float(mask.mean()))
         scores[name] = float(np.mean(values)) if values else 0.0
+        areas[name] = float(np.median(covered)) if covered else 0.0
     best = max(scores, key=lambda name: scores[name])
-    # a reference photo is so much more reliable than the alternatives that it only loses
-    # when it clearly fails (an object of the same color as the turntable, for example)
-    if (background is not None) and (scores.get("background", 0.0) >= 0.7 * scores[best]):
-        best = "background"
+    # A reference photo is the only method that knows what the background looks like, the
+    # others only guess from the colors of a single photo.  It is therefore used whenever
+    # it finds the object at all, and not only when it also wins on looks: the rating
+    # prefers a silhouette that covers about a tenth of the photo, so a small object loses
+    # it every time.  A glue stick was found correctly by the reference photo, at 223 of
+    # its 220 true pixels, and the colors of one photo found a blob of the wrong half of
+    # it - which rated higher only because the blob was wider.
+    if (background is not None) and (best != "background"):
+        found = scores.get("background", 0.0)
+        covered = areas.get("background", 0.0)
+        # "did it find a plausible amount of object" rather than "does it look nice": a
+        # silhouette of half a percent of the photo is a small object on a big table, not
+        # a failure, while nothing at all means the object has the color of the turntable
+        # and far too much means the light changed between the photos and the reference.
+        plausible = (0.001 <= covered <= 0.25) and (found >= 0.002)
+        if (found >= 0.7 * scores[best]) or plausible:
+            best = "background"
     return best, scores
 
 
@@ -747,6 +775,8 @@ def mask_quality(mask):
     columns = np.nonzero(mask.any(axis=0))[0]
     touches_border = bool(mask[0].any() or mask[-1].any() or mask[:, 0].any()
                           or mask[:, -1].any())
+    border = float(mask[0].sum() + mask[-1].sum() + mask[:, 0].sum() + mask[:, -1].sum())
+    border_share = border / max(2.0 * (mask.shape[0] + mask.shape[1]), 1.0)
     fill_ratio = 0.0
     center_offset = 1.0
     if area > 0:
@@ -757,6 +787,7 @@ def mask_quality(mask):
         distance = np.hypot(centroid[0] - center[0], centroid[1] - center[1])
         center_offset = float(min(distance / np.hypot(*center), 1.0))
     return {"area_fraction": area / mask.size,
+            "border_share": border_share,
             "height_fraction": (len(rows) / mask.shape[0]) if len(rows) else 0.0,
             "width_fraction": (len(columns) / mask.shape[1]) if len(columns) else 0.0,
             "fill_ratio": fill_ratio,

@@ -1389,6 +1389,50 @@ class TestPrintability(pycam.Test.PycamTestCase):
         self.assertIn("bigger than the printer", " ".join(small.problems()))
 
 
+class TestChoosingTheMethod(pycam.Test.PycamTestCase):
+    """ which way of separating the object from its background is picked """
+
+    @staticmethod
+    def _desk(width=400, height=500):
+        """ a grey table with a few colored things lying on it """
+        photo = np.full((height, width, 3), 212, dtype=np.uint8)
+        photo[:, :, 2] = 219
+        photo[40:110, 30:90] = (150, 60, 70)
+        photo[300:340, 330:380] = (90, 140, 95)
+        return photo
+
+    def test_a_mask_that_runs_along_the_whole_frame_is_not_an_object(self):
+        """ it used to win against a small object and nothing could be built from it """
+        half = np.zeros((500, 400), dtype=bool)
+        half[:250, :] = True
+        small = np.zeros((500, 400), dtype=bool)
+        small[300:440, 180:230] = True
+        self.assertGreater(score_mask(small), score_mask(half))
+
+    def test_a_reference_photo_wins_even_when_the_object_is_small(self):
+        """ a glue stick covers half a percent of the photo, which rates badly """
+        reference = self._desk()
+        photos = []
+        for offset in (0, 3, -2, 1):
+            photo = self._desk()
+            photo[250:470, 190 + offset: 248 + offset] = (243, 241, 233)
+            photos.append(photo)
+        best, scores = choose_method(
+            photos, background=reference,
+            config=SilhouetteConfig(method="auto"))
+        self.assertEqual(best, "background")
+        self.assertGreater(len(scores), 1)
+
+    def test_a_reference_photo_that_finds_nothing_does_not_win(self):
+        """ an object of the color of the turntable has to be found another way """
+        reference = self._desk()
+        photos = [self._desk() for _ in range(4)]
+        best, _scores = choose_method(
+            photos, background=reference,
+            config=SilhouetteConfig(method="auto"))
+        self.assertNotEqual(best, "background")
+
+
 class TestTurntableAlignment(pycam.Test.PycamTestCase):
     """ putting the photos of a hand-held scan back onto a turntable """
 
@@ -1455,9 +1499,10 @@ class TestTurntableAlignment(pycam.Test.PycamTestCase):
             blob[row:row + 60, column:column + 60] = True
             nonsense.append(blob)
         warnings = []
-        kept = pipeline.align_to_turntable(self.cameras, nonsense, self.low, self.high,
-                                           warnings)
+        kept, moved = pipeline.align_to_turntable(self.cameras, nonsense, self.low,
+                                                  self.high, warnings)
         self.assertIs(kept[0], nonsense[0])
+        self.assertEqual(moved, 0.0)
 
 
 class TestMeasuredTolerance(pycam.Test.PycamTestCase):
@@ -1497,6 +1542,32 @@ class TestMeasuredTolerance(pycam.Test.PycamTestCase):
         broken[:, : broken.shape[1] // 2] = False
         spoiled[7] = broken
         self.assertGreater(self._chosen(spoiled), 0)
+
+    def test_a_box_that_stands_still_is_not_mistaken_for_a_wobble(self):
+        """ a shape that is not round shows a different part of itself at every angle
+
+        That swing is the turn, not a nudge, and giving the carving room for it made a
+        simulated box of 70 x 50 mm come out as 83 x 72 mm.
+        """
+        width, depth, height = 35.0, 25.0, 40.0
+
+        def contains(points):
+            return ((np.abs(points[:, 0]) < width) & (np.abs(points[:, 1]) < depth)
+                    & (points[:, 2] > 0) & (points[:, 2] < height))
+
+        points = synthetic.sample_solid(contains, (-width, -depth, 0.0),
+                                        (width, depth, height), resolution=80)
+        masks = synthetic.render_masks(self.cameras, points, grow=0)
+        self.assertEqual(pipeline.choose_tolerance(self.cameras, masks, self.low,
+                                                   self.high), 0)
+
+    def test_the_photos_that_are_out_of_place_are_the_ones_that_were_moved(self):
+        angles = alignment.turntable_azimuths(self.cameras)
+        self.assertEqual(alignment.photos_out_of_place(self.masks, angles), 0)
+        nudged = list(self.masks)
+        for index, shift in ((3, (6, -9)), (11, (-7, 8))):
+            nudged[index] = alignment.shifted(self.masks[index], shift)
+        self.assertEqual(alignment.photos_out_of_place(nudged, angles), 2)
 
     def test_a_clean_series_comes_out_at_its_true_size(self):
         """ the tolerance used to add 1.5 mm to every side of this object """

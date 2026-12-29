@@ -260,20 +260,54 @@ Three quarters of the error of a clean scan was the tolerance itself.  It is the
 measured rather than assumed, from what the photos show once they have been put back onto
 the turntable:
 
-  - the movement that the alignment could not explain.  When every photo is still off by a
-    pixel or two, no single photo is to blame and only the tolerance helps - on a hand-held
-    scan that was the difference between 18.2 mm and 21.0 mm.  The tolerance follows this
-    movement gradually, because the same photos measured 0.4 % or 0.6 % depending only on
-    how far they had been reduced, and a model that jumps by 3 mm at such a line is worse
-    than one that is a little off.
-  - photos that the carving cannot explain at all, which is what a silhouette looks like
-    when the object was found badly.  One such photo shows up as a view explained to 80 %
-    where the others reach 98 %, and it is counted.
+  - how many photos sit somewhere a turntable cannot explain.  This is the question the
+    carving actually asks, and it is not the same as how much the series moves on average.
+    The limit is 5 % of the height of the object, which is where the measurements leave
+    room for it: a steady series was off by 0.3 % at worst, a photo that lost half of the
+    object by 6.5 %, and three photos that were nudged by 9.8 %.
+  - how far the alignment had to move the series.  When every photo is off by a pixel or
+    two, no single photo is to blame and only the tolerance helps - on a hand-held scan
+    that was the difference between 18.2 mm and 21.0 mm.  A hand-held series had to be
+    moved by 37 % of the height of the object and still wanted room, three nudged photos
+    by 12 % and did not.
+
+The turn is taken out with four waves before a photo is called out of place, because an
+object that is not round moves its own silhouette while it turns: a box does so with a
+period of 90 degrees, and counting that as a nudge made a simulated box of 70 x 50 mm come
+out as 83 x 72 mm.
 
 Measured on the same glue stick, the choice matches the best setting of every series: a
 steady series comes out at 20.2 mm, a series with three nudged photos at 20.1 mm, a
-hand-held series at 21.0 mm, and a series with one spoiled photo at 21.5 mm instead of the
+hand-held series at 19.8 mm, and a series with one spoiled photo at 20.2 mm instead of the
 12.3 mm that no tolerance would have left of it.
+
+## Six objects, photographed and measured
+
+The pipeline was run end to end on six rendered scenes - an object on a grey desk with a
+shadow, clutter in the background, 24 photos and a reference photo of the empty table - at
+the normal detail level the application uses:
+
+| object | true size | model | error |
+| --- | --- | --- | --- |
+| bottle | 60 x 60 x 100 mm | 63.8 x 64.3 x 101.9 mm | +3.8 / +4.3 / +1.9 |
+| fan | 90 x 70 x 155 mm | 93.3 x 70.0 x 156.8 mm | +3.3 / -0.0 / +1.8 |
+| mug with a handle | 104 x 80 x 95 mm | 105.8 x 82.0 x 99.5 mm | +1.8 / +2.0 / +4.5 |
+| figure | 50 x 53 x 83 mm | 50.6 x 50.6 x 83.2 mm | +0.6 / -2.4 / +0.2 |
+| parcel | 70 x 50 x 40 mm | 82.8 x 71.8 x 41.8 mm | +12.8 / +21.8 / +1.8 |
+| glue stick | 20 x 21 x 80 mm | 21.9 x 21.9 x 19.3 mm | +1.9 / +0.9 / -60.7 |
+
+Everything a visual hull can reach comes out within a few millimetres.  The two that do
+not are worth knowing about:
+
+  - **a hard shadow that touches the object.**  The silhouette of the parcel swallowed its
+    own shadow in some photos and not in others, which is what makes it 20 mm too deep.
+    Raising the shadow suppression from 18 % to 28 % removes that shadow but then eats
+    30 pixels of the box itself, so the setting was left alone.  Soft light, or a sheet of
+    paper under the object, is worth more than any setting here.
+  - **a white object on a grey table.**  One side of the glue stick had exactly the
+    brightness of the table, so ten of its 24 photos were thrown away and the model is a
+    stump.  Its diameter is right to a millimetre.  A darker table, or a reference photo
+    taken in the same light, is what this case needs.
 
 ## What the detail level should spend on
 

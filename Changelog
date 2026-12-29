@@ -34,6 +34,13 @@ Version 0.7.0 - 2017-12-??
    put them, which keeps a wandering phone from eating the model
  * pycam-photo3d: how many photos may disagree is measured from the photos instead of
    assumed, which took the 1.5 mm that the tolerance added to every side of a clean scan
+ * pycam-photo3d: an object that is not round is no longer mistaken for one that was
+   nudged - a simulated box of 70 x 50 mm came out as 83 x 72 mm because of it
+ * pycam-photo3d: a reference photo of the empty turntable is now used whenever it finds
+   the object, and not only when its silhouette also looks like a typical object, which a
+   small object never does
+ * pycam-photo3d: a silhouette that runs along the whole frame is no longer taken for an
+   object, which used to beat the correct silhouette of a glue stick
  * pycam-photo3d: the detail levels spend on photo pixels instead of voxels, which was
    measured to be where the exactness comes from
  * pycam-photo3d: a finished scan can be sent to a print shop from the result screen
